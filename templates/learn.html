@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Nudge | Learn</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Inter+Tight:wght@300;400;500;600;700;800&amp;family=Fraunces:opsz,wght@9..144,300;9..144,500;9..144,600&amp;family=Oxygen+Mono&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+    rel="stylesheet">
+<link href="assets/vivid/theme.css" rel="stylesheet">
+<script id="tailwind-config">
+    tailwind.config = {
+        darkMode: "class",
+        theme: {
+            extend: {
+                "colors": {
+                    "primary": "#94a3b8",
+                    "on-primary": "#0a0a0a",
+                    "primary-container": "#334155",
+                    "on-primary-container": "#f1f5f9",
+                    "secondary": "#cbd5e1",
+                    "secondary-container": "#1e293b",
+                    "background": "#0a0a0a",
+                    "surface": "#0a0a0a",
+                    "surface-container": "#141414",
+                    "surface-container-high": "#1e293b",
+                    "surface-container-highest": "#334155",
+                    "on-background": "#f8fafc",
+                    "on-surface": "#f8fafc",
+                    "on-surface-variant": "#94a3b8",
+                    "outline": "#475569",
+                    "outline-variant": "#1e293b",
+                    "error": "#fca5a5"
+                },
+                "borderRadius": {
+                    "DEFAULT": "0.75rem",
+                    "lg": "1rem",
+                    "xl": "1.5rem",
+                    "full": "9999px"
+                },
+                "fontFamily": {
+                    "display": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"],
+                    "body-lg": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"],
+                    "body-md": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"]
+                }
+            },
+        },
+    }
+</script>
+<style>
+    body {
+        background-color: #0a0a0a;
+        color: #f8fafc;
+        -webkit-font-smoothing: antialiased;
+        font-family: 'Inter Tight', 'Plus Jakarta Sans', sans-serif;
+    }
+
+    .material-symbols-outlined {
+        font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        vertical-align: middle;
+    }
+
+    .dropzone {
+        border: 1.5px dashed rgba(148,163,184,0.25);
+        transition: border-color .15s ease, background-color .15s ease;
+    }
+    .dropzone:hover, .dropzone.is-drag {
+        border-color: rgba(0,136,255,0.45);
+        background: rgba(0,136,255,0.04);
+    }
+
+    .doc-row:hover { background: #141414; }
+
+    .chunk-card {
+        border-left: 2px solid var(--vivid-accent);
+    }
+
+    .relevance-bar { height: 3px; border-radius: 9999px; background: rgba(148,163,184,0.15); overflow: hidden; }
+    .relevance-fill { height: 100%; background: var(--vivid-accent); }
+
+    .flash-card {
+        perspective: 1000px;
+        height: 128px;
+    }
+</style>
+<script src="assets/vivid/js/gsap.min.js"></script>
+<script src="assets/vivid/js/motion.js"></script>
+</head>
+
+<body class="font-body-md text-body-md overflow-x-hidden relative min-h-screen">
+
+<canvas class="vivid-canvas" id="vivid-canvas"></canvas>
+<div class="vivid-ambient-orb vivid-ambient-orb-left z-0" aria-hidden="true"></div>
+<div class="vivid-ambient-orb vivid-ambient-orb-right z-0" aria-hidden="true"></div>
+
+<header class="navbar-vivid is-scrolled" id="learn-navbar">
+    <a class="navbar-vivid-brand" href="dashboard.html">Nudge</a>
+    <nav class="navbar-vivid-links hidden md:flex">
+        <a href="planner.html">Planner</a>
+        <a href="coach.html">Coach</a>
+        <a href="#">Quiz</a>
+        <a href="learn.html" style="color: var(--vivid-fg);">Learn</a>
+        <a href="progress.html">Progress</a>
+    </nav>
+    <div class="flex items-center gap-4">
+        <button class="material-symbols-outlined text-on-surface-variant hover:text-white transition-colors" aria-label="Notifications">notifications</button>
+        <a href="profile.html" id="nav-avatar" aria-label="Your profile" class="h-8 w-8 rounded-full flex items-center justify-center font-display-vivid text-sm font-semibold hover:brightness-125 transition-[filter]" style="background: var(--vivid-accent-soft); color: var(--vivid-accent); border: 1px solid rgba(0,136,255,0.3);">A</a>
+    </div>
+</header>
+
+<main class="relative z-10 max-w-6xl mx-auto px-6 md:px-10 pt-28 pb-24" id="learn-main">
+
+    <div class="mb-8" id="learn-header">
+        <p class="font-mono-vivid text-xs uppercase tracking-[0.25em] text-[#0088ff] mb-3">Learning Agent</p>
+        <h1 class="font-display-vivid text-3xl md:text-4xl font-light text-white tracking-tight leading-[1.05]">Your material, made searchable.</h1>
+        <p class="text-on-surface-variant mt-2 max-w-xl">Upload PDFs and notes — chunked, embedded and retrieved with Gemini + pgvector. Every answer below cites the source.</p>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        <!-- Left: uploads -->
+        <div class="lg:col-span-1 space-y-6">
+            <div class="dropzone rounded-xl p-8 flex flex-col items-center text-center gap-3 cursor-pointer" id="dropzone">
+                <span class="material-symbols-outlined text-[#0088ff] text-[32px]">upload_file</span>
+                <p class="text-white text-sm font-medium">Drop a PDF or notes file</p>
+                <p class="text-xs text-on-surface-variant">or click to browse · PDF, DOCX, TXT</p>
+            </div>
+
+            <div class="vivid-card p-5">
+                <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-4">Uploaded material</p>
+                <div class="space-y-1" id="doc-list">
+                    <div class="doc-row flex items-center gap-3 p-3 rounded-lg transition-colors">
+                        <span class="material-symbols-outlined text-error text-[20px]">picture_as_pdf</span>
+                        <div class="flex-grow min-w-0">
+                            <p class="text-white text-sm font-medium truncate">DBMS_Module4_Transactions.pdf</p>
+                            <p class="text-[11px] text-on-surface-variant">38 chunks · indexed</p>
+                        </div>
+                        <span class="material-symbols-outlined text-[#4ade80] text-[18px]">check_circle</span>
+                    </div>
+                    <div class="doc-row flex items-center gap-3 p-3 rounded-lg transition-colors">
+                        <span class="material-symbols-outlined text-error text-[20px]">picture_as_pdf</span>
+                        <div class="flex-grow min-w-0">
+                            <p class="text-white text-sm font-medium truncate">OS_Scheduling_Notes.pdf</p>
+                            <p class="text-[11px] text-on-surface-variant">21 chunks · indexed</p>
+                        </div>
+                        <span class="material-symbols-outlined text-[#4ade80] text-[18px]">check_circle</span>
+                    </div>
+                    <div class="doc-row flex items-center gap-3 p-3 rounded-lg transition-colors">
+                        <span class="material-symbols-outlined text-on-surface-variant text-[20px]">description</span>
+                        <div class="flex-grow min-w-0">
+                            <p class="text-white text-sm font-medium truncate">KTU_Syllabus_S5.pdf</p>
+                            <p class="text-[11px] text-on-surface-variant">embedding…</p>
+                        </div>
+                        <span class="material-symbols-outlined text-on-surface-variant text-[18px] animate-spin">progress_activity</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: search + results + flashcards -->
+        <div class="lg:col-span-2 space-y-6">
+            <div class="vivid-card p-6">
+                <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-3">Ask your notes</p>
+                <div class="flex items-center gap-3">
+                    <input type="text" class="vivid-input flex-grow" value="What causes a deadlock in two-phase locking?" readonly>
+                    <button class="vivid-btn is-brand is-md flex-shrink-0">
+                        <span class="material-symbols-outlined text-[16px]">search</span>
+                        Search
+                    </button>
+                </div>
+            </div>
+
+            <div class="vivid-card p-6">
+                <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-4">Retrieved &amp; grounded</p>
+                <div class="space-y-4" id="chunk-results">
+                    <div class="chunk-card pl-4 py-1">
+                        <p class="text-sm text-on-background leading-relaxed">"...a deadlock occurs under 2PL when two transactions each hold a lock the other requires, and neither releases until commit — this is the classic wait-for cycle..."</p>
+                        <div class="flex items-center justify-between mt-2">
+                            <p class="text-[11px] text-on-surface-variant">DBMS_Module4_Transactions.pdf · chunk 14</p>
+                            <div class="flex items-center gap-2 w-24">
+                                <div class="relevance-bar flex-grow"><div class="relevance-fill" style="width:92%"></div></div>
+                                <span class="text-[10px] text-on-surface-variant">92%</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chunk-card pl-4 py-1">
+                        <p class="text-sm text-on-background leading-relaxed">"...recovery from deadlock requires either transaction rollback or timeout-based detection, both covered in the recovery manager section..."</p>
+                        <div class="flex items-center justify-between mt-2">
+                            <p class="text-[11px] text-on-surface-variant">DBMS_Module4_Transactions.pdf · chunk 19</p>
+                            <div class="flex items-center gap-2 w-24">
+                                <div class="relevance-bar flex-grow"><div class="relevance-fill" style="width:74%"></div></div>
+                                <span class="text-[10px] text-on-surface-variant">74%</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-4">Auto-generated flashcards</p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4" id="flashcards">
+                    <div class="vivid-card flash-card p-5 flex flex-col justify-between">
+                        <p class="text-white text-sm font-medium leading-snug">What is a deadlock in 2PL?</p>
+                        <p class="text-[11px] text-on-surface-variant font-mono-vivid uppercase tracking-widest">Tap to flip</p>
+                    </div>
+                    <div class="vivid-card flash-card p-5 flex flex-col justify-between">
+                        <p class="text-white text-sm font-medium leading-snug">Two ways to recover from deadlock?</p>
+                        <p class="text-[11px] text-on-surface-variant font-mono-vivid uppercase tracking-widest">Tap to flip</p>
+                    </div>
+                    <div class="vivid-card flash-card p-5 flex flex-col justify-between">
+                        <p class="text-white text-sm font-medium leading-snug">Define wait-for cycle.</p>
+                        <p class="text-[11px] text-on-surface-variant font-mono-vivid uppercase tracking-widest">Tap to flip</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+</main>
+
+<script>
+    initVividCanvas('vivid-canvas');
+
+    if (typeof gsap !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        gsap.from('#learn-header, #dropzone, #doc-list > *, #chunk-results > *, #flashcards > *', {
+            opacity: 0, y: 14, duration: 0.7, stagger: 0.04, ease: 'power2.out'
+        });
+    }
+</script>
+</body>
+
+</html>

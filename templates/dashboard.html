@@ -95,11 +95,11 @@
 <header class="navbar-vivid is-scrolled" id="dash-navbar">
     <a class="navbar-vivid-brand" href="dashboard.html">Nudge</a>
     <nav class="navbar-vivid-links hidden md:flex">
-        <a href="#" style="color: var(--vivid-fg);">Planner</a>
-        <a href="#">Coach</a>
+        <a href="planner.html">Planner</a>
+        <a href="coach.html">Coach</a>
         <a href="#">Quiz</a>
-        <a href="#">Learn</a>
-        <a href="#">Progress</a>
+        <a href="learn.html">Learn</a>
+        <a href="progress.html">Progress</a>
     </nav>
     <div class="flex items-center gap-4">
         <button class="material-symbols-outlined text-on-surface-variant hover:text-white transition-colors" aria-label="Notifications">notifications</button>
@@ -139,7 +139,7 @@
         <div class="lg:col-span-2 vivid-card p-8" id="dash-focus">
             <div class="flex items-center justify-between mb-6">
                 <h2 class="font-display-vivid text-2xl text-white">Today's focus</h2>
-                <a href="#" class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant hover:text-white transition-colors">Full plan</a>
+                <a href="planner.html" class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant hover:text-white transition-colors">Full plan</a>
             </div>
             <div class="space-y-3">
                 <div class="flex items-center gap-4 p-4 rounded-lg" style="background: #141414;">
@@ -166,7 +166,7 @@
             <p class="text-on-background leading-relaxed flex-grow">
                 You've completed <strong class="text-white">65%</strong> of the DBMS syllabus. Weakest: Transactions and Recovery. 9 days left — prioritize those before a full mock test.
             </p>
-            <button class="vivid-btn is-brand is-md mt-6 w-full">Ask a follow-up</button>
+            <a href="coach.html" class="vivid-btn is-brand is-md mt-6 w-full text-center">Ask a follow-up</a>
         </div>
     </div>
 
@@ -174,12 +174,12 @@
     <div>
         <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-4">Study modes</p>
         <div class="grid grid-cols-2 md:grid-cols-5 gap-4" id="dash-modes">
-            <a href="#" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
+            <a href="planner.html" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
                 <span class="material-symbols-outlined text-[#0088ff]">calendar_month</span>
                 <span class="font-display-vivid text-lg text-white">Planner</span>
                 <span class="text-xs text-on-surface-variant leading-snug">Your weekly and daily roadmap, built from your subjects and exam dates.</span>
             </a>
-            <a href="#" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
+            <a href="coach.html" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
                 <span class="material-symbols-outlined text-[#0088ff]">forum</span>
                 <span class="font-display-vivid text-lg text-white">Coach</span>
                 <span class="text-xs text-on-surface-variant leading-snug">Ask anything about your syllabus — grounded in your real progress.</span>
@@ -189,12 +189,12 @@
                 <span class="font-display-vivid text-lg text-white">Quiz</span>
                 <span class="text-xs text-on-surface-variant leading-snug">Auto-generated quizzes from your own notes and past topics.</span>
             </a>
-            <a href="#" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
+            <a href="learn.html" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
                 <span class="material-symbols-outlined text-[#0088ff]">menu_book</span>
                 <span class="font-display-vivid text-lg text-white">Learn</span>
                 <span class="text-xs text-on-surface-variant leading-snug">Upload PDFs and notes for summaries and grounded answers.</span>
             </a>
-            <a href="#" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
+            <a href="progress.html" class="mode-card vivid-card p-5 flex flex-col gap-3" style="border-color: rgba(255,255,255,0.06);">
                 <span class="material-symbols-outlined text-[#0088ff]">trending_up</span>
                 <span class="font-display-vivid text-lg text-white">Progress</span>
                 <span class="text-xs text-on-surface-variant leading-snug">Completion, neglected topics and exam-readiness at a glance.</span>

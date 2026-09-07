@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Nudge | Progress</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Inter+Tight:wght@300;400;500;600;700;800&amp;family=Fraunces:opsz,wght@9..144,300;9..144,500;9..144,600&amp;family=Oxygen+Mono&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+    rel="stylesheet">
+<link href="assets/vivid/theme.css" rel="stylesheet">
+<script id="tailwind-config">
+    tailwind.config = {
+        darkMode: "class",
+        theme: {
+            extend: {
+                "colors": {
+                    "primary": "#94a3b8",
+                    "on-primary": "#0a0a0a",
+                    "primary-container": "#334155",
+                    "on-primary-container": "#f1f5f9",
+                    "secondary": "#cbd5e1",
+                    "secondary-container": "#1e293b",
+                    "background": "#0a0a0a",
+                    "surface": "#0a0a0a",
+                    "surface-container": "#141414",
+                    "surface-container-high": "#1e293b",
+                    "surface-container-highest": "#334155",
+                    "on-background": "#f8fafc",
+                    "on-surface": "#f8fafc",
+                    "on-surface-variant": "#94a3b8",
+                    "outline": "#475569",
+                    "outline-variant": "#1e293b",
+                    "error": "#fca5a5"
+                },
+                "borderRadius": {
+                    "DEFAULT": "0.75rem",
+                    "lg": "1rem",
+                    "xl": "1.5rem",
+                    "full": "9999px"
+                },
+                "fontFamily": {
+                    "display": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"],
+                    "body-lg": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"],
+                    "body-md": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"]
+                }
+            },
+        },
+    }
+</script>
+<style>
+    body {
+        background-color: #0a0a0a;
+        color: #f8fafc;
+        -webkit-font-smoothing: antialiased;
+        font-family: 'Inter Tight', 'Plus Jakarta Sans', sans-serif;
+    }
+
+    .material-symbols-outlined {
+        font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        vertical-align: middle;
+    }
+
+    .ring-wrap { position: relative; width: 132px; height: 132px; flex-shrink: 0; }
+    .ring-wrap svg { transform: rotate(-90deg); }
+    .ring-bg { stroke: rgba(148,163,184,0.12); }
+    .ring-fg { stroke: var(--vivid-accent); stroke-linecap: round; transition: stroke-dashoffset 1s ease; }
+    .ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+
+    .risk-badge {
+        font-family: 'Oxygen Mono', Tahoma, sans-serif;
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 3px 9px;
+        border-radius: 9999px;
+        flex-shrink: 0;
+    }
+    .risk-high { background: rgba(252,165,165,0.12); color: #fca5a5; border: 1px solid rgba(252,165,165,0.25); }
+    .risk-medium { background: rgba(251,191,36,0.1); color: #fbbf24; border: 1px solid rgba(251,191,36,0.22); }
+    .risk-low { background: rgba(74,222,128,0.1); color: #4ade80; border: 1px solid rgba(74,222,128,0.22); }
+
+    .model-tag {
+        font-family: 'Oxygen Mono', Tahoma, sans-serif;
+        font-size: 9.5px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: rgba(0,136,255,0.85);
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+</style>
+<script src="assets/vivid/js/gsap.min.js"></script>
+<script src="assets/vivid/js/motion.js"></script>
+</head>
+
+<body class="font-body-md text-body-md overflow-x-hidden relative min-h-screen">
+
+<canvas class="vivid-canvas" id="vivid-canvas"></canvas>
+<div class="vivid-ambient-orb vivid-ambient-orb-left z-0" aria-hidden="true"></div>
+<div class="vivid-ambient-orb vivid-ambient-orb-right z-0" aria-hidden="true"></div>
+
+<header class="navbar-vivid is-scrolled" id="progress-navbar">
+    <a class="navbar-vivid-brand" href="dashboard.html">Nudge</a>
+    <nav class="navbar-vivid-links hidden md:flex">
+        <a href="planner.html">Planner</a>
+        <a href="coach.html">Coach</a>
+        <a href="#">Quiz</a>
+        <a href="learn.html">Learn</a>
+        <a href="progress.html" style="color: var(--vivid-fg);">Progress</a>
+    </nav>
+    <div class="flex items-center gap-4">
+        <button class="material-symbols-outlined text-on-surface-variant hover:text-white transition-colors" aria-label="Notifications">notifications</button>
+        <a href="profile.html" id="nav-avatar" aria-label="Your profile" class="h-8 w-8 rounded-full flex items-center justify-center font-display-vivid text-sm font-semibold hover:brightness-125 transition-[filter]" style="background: var(--vivid-accent-soft); color: var(--vivid-accent); border: 1px solid rgba(0,136,255,0.3);">A</a>
+    </div>
+</header>
+
+<main class="relative z-10 max-w-6xl mx-auto px-6 md:px-10 pt-28 pb-24" id="progress-main">
+
+    <div class="mb-8" id="progress-header">
+        <p class="font-mono-vivid text-xs uppercase tracking-[0.25em] text-[#0088ff] mb-3">Progress Agent</p>
+        <h1 class="font-display-vivid text-3xl md:text-4xl font-light text-white tracking-tight leading-[1.05]">Where you actually stand.</h1>
+        <p class="text-on-surface-variant mt-2 max-w-xl">Completion, quiz performance, and at-risk topics — the last one flagged by a fine-tuned classifier, not a guess.</p>
+    </div>
+
+    <!-- Overview: ring + neglected-topic alert -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-10" id="progress-overview">
+        <div class="vivid-card p-8 flex items-center gap-6">
+            <div class="ring-wrap">
+                <svg width="132" height="132" viewBox="0 0 132 132">
+                    <circle class="ring-bg" cx="66" cy="66" r="56" fill="none" stroke-width="10"/>
+                    <circle class="ring-fg" cx="66" cy="66" r="56" fill="none" stroke-width="10"
+                        stroke-dasharray="351.86" stroke-dashoffset="123.15"/>
+                </svg>
+                <div class="ring-center">
+                    <span class="font-display-vivid text-2xl text-white">65%</span>
+                    <span class="text-[10px] text-on-surface-variant uppercase tracking-widest mt-0.5">Overall</span>
+                </div>
+            </div>
+            <div>
+                <p class="text-white font-medium">Across 4 subjects</p>
+                <p class="text-xs text-on-surface-variant mt-1">62 of 96 topics marked complete</p>
+                <p class="text-xs text-on-surface-variant mt-1">Last updated today</p>
+            </div>
+        </div>
+
+        <div class="lg:col-span-2 vivid-card p-8" style="border-color: rgba(252,165,165,0.2);">
+            <div class="flex items-center gap-2 mb-4">
+                <span class="material-symbols-outlined text-error text-[20px]">warning</span>
+                <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-error">Neglected topics</p>
+            </div>
+            <div class="space-y-3">
+                <div class="flex items-center justify-between gap-4">
+                    <div>
+                        <p class="text-white text-sm font-medium">DBMS — Transactions &amp; Recovery</p>
+                        <p class="text-[11px] text-on-surface-variant mt-0.5">Not touched in 9 days · exam in 9 days</p>
+                    </div>
+                    <span class="risk-badge risk-high">High risk</span>
+                </div>
+                <div class="flex items-center justify-between gap-4">
+                    <div>
+                        <p class="text-white text-sm font-medium">CN — Subnetting</p>
+                        <p class="text-[11px] text-on-surface-variant mt-0.5">Not touched in 6 days</p>
+                    </div>
+                    <span class="risk-badge risk-medium">Medium risk</span>
+                </div>
+            </div>
+            <p class="model-tag mt-5">
+                <span class="material-symbols-outlined text-[13px]">neurology</span>
+                risk scored by fine-tuned topic-mastery model · 82% confidence
+            </p>
+        </div>
+    </div>
+
+    <!-- Per-subject completion -->
+    <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-4">Completion by subject</p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-10" id="progress-subjects">
+        <div class="vivid-card p-6">
+            <div class="flex items-center justify-between mb-3">
+                <p class="text-white font-medium">DBMS</p>
+                <span class="text-sm text-on-surface-variant">65%</span>
+            </div>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden"><div class="h-full rounded-full" style="width:65%; background: var(--vivid-accent);"></div></div>
+        </div>
+        <div class="vivid-card p-6">
+            <div class="flex items-center justify-between mb-3">
+                <p class="text-white font-medium">Operating Systems</p>
+                <span class="text-sm text-on-surface-variant">40%</span>
+            </div>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden"><div class="h-full rounded-full" style="width:40%; background: var(--vivid-accent);"></div></div>
+        </div>
+        <div class="vivid-card p-6">
+            <div class="flex items-center justify-between mb-3">
+                <p class="text-white font-medium">Data Structures</p>
+                <span class="text-sm text-on-surface-variant">80%</span>
+            </div>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden"><div class="h-full rounded-full" style="width:80%; background: var(--vivid-accent);"></div></div>
+        </div>
+        <div class="vivid-card p-6">
+            <div class="flex items-center justify-between mb-3">
+                <p class="text-white font-medium">Computer Networks</p>
+                <span class="text-sm text-on-surface-variant">22%</span>
+            </div>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden"><div class="h-full rounded-full" style="width:22%; background: var(--vivid-accent);"></div></div>
+        </div>
+    </div>
+
+    <!-- Quiz performance table -->
+    <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-4">Recent quiz performance</p>
+    <div class="vivid-card p-2 overflow-hidden" id="progress-quiz">
+        <table class="w-full text-sm">
+            <thead>
+                <tr class="text-left text-on-surface-variant text-[11px] uppercase tracking-widest">
+                    <th class="font-mono-vivid font-normal px-5 py-3">Topic</th>
+                    <th class="font-mono-vivid font-normal px-5 py-3">Score</th>
+                    <th class="font-mono-vivid font-normal px-5 py-3">Attempts</th>
+                    <th class="font-mono-vivid font-normal px-5 py-3">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr class="border-t border-white/5">
+                    <td class="px-5 py-3 text-white">DBMS — Transactions</td>
+                    <td class="px-5 py-3 text-error font-medium">45%</td>
+                    <td class="px-5 py-3 text-on-surface-variant">2</td>
+                    <td class="px-5 py-3"><span class="risk-badge risk-high">Weak</span></td>
+                </tr>
+                <tr class="border-t border-white/5">
+                    <td class="px-5 py-3 text-white">DBMS — Recovery</td>
+                    <td class="px-5 py-3 text-error font-medium">58%</td>
+                    <td class="px-5 py-3 text-on-surface-variant">1</td>
+                    <td class="px-5 py-3"><span class="risk-badge risk-medium">Borderline</span></td>
+                </tr>
+                <tr class="border-t border-white/5">
+                    <td class="px-5 py-3 text-white">DS — Graph Traversal</td>
+                    <td class="px-5 py-3 text-white font-medium">88%</td>
+                    <td class="px-5 py-3 text-on-surface-variant">3</td>
+                    <td class="px-5 py-3"><span class="risk-badge risk-low">Solid</span></td>
+                </tr>
+                <tr class="border-t border-white/5">
+                    <td class="px-5 py-3 text-white">OS — Scheduling</td>
+                    <td class="px-5 py-3 text-white font-medium">76%</td>
+                    <td class="px-5 py-3 text-on-surface-variant">2</td>
+                    <td class="px-5 py-3"><span class="risk-badge risk-low">Solid</span></td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+</main>
+
+<script>
+    initVividCanvas('vivid-canvas');
+
+    if (typeof gsap !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        gsap.from('#progress-header, #progress-overview > *, #progress-subjects > *, #progress-quiz', {
+            opacity: 0, y: 14, duration: 0.7, stagger: 0.05, ease: 'power2.out'
+        });
+    }
+</script>
+</body>
+
+</html>

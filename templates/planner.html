@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Nudge | Planner</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Inter+Tight:wght@300;400;500;600;700;800&amp;family=Fraunces:opsz,wght@9..144,300;9..144,500;9..144,600&amp;family=Oxygen+Mono&amp;family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap"
+    rel="stylesheet">
+<link href="assets/vivid/theme.css" rel="stylesheet">
+<script id="tailwind-config">
+    tailwind.config = {
+        darkMode: "class",
+        theme: {
+            extend: {
+                "colors": {
+                    "primary": "#94a3b8",
+                    "on-primary": "#0a0a0a",
+                    "primary-container": "#334155",
+                    "on-primary-container": "#f1f5f9",
+                    "secondary": "#cbd5e1",
+                    "secondary-container": "#1e293b",
+                    "background": "#0a0a0a",
+                    "surface": "#0a0a0a",
+                    "surface-container": "#141414",
+                    "surface-container-high": "#1e293b",
+                    "surface-container-highest": "#334155",
+                    "on-background": "#f8fafc",
+                    "on-surface": "#f8fafc",
+                    "on-surface-variant": "#94a3b8",
+                    "outline": "#475569",
+                    "outline-variant": "#1e293b",
+                    "error": "#fca5a5"
+                },
+                "borderRadius": {
+                    "DEFAULT": "0.75rem",
+                    "lg": "1rem",
+                    "xl": "1.5rem",
+                    "full": "9999px"
+                },
+                "fontFamily": {
+                    "display": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"],
+                    "body-lg": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"],
+                    "body-md": ["Inter Tight", "Plus Jakarta Sans", "sans-serif"]
+                }
+            },
+        },
+    }
+</script>
+<style>
+    body {
+        background-color: #0a0a0a;
+        color: #f8fafc;
+        -webkit-font-smoothing: antialiased;
+        font-family: 'Inter Tight', 'Plus Jakarta Sans', sans-serif;
+    }
+
+    .material-symbols-outlined {
+        font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        vertical-align: middle;
+    }
+
+    .day-col {
+        min-height: 220px;
+    }
+
+    .day-col.is-today {
+        border-color: rgba(0, 136, 255, 0.35) !important;
+        background: #12181f;
+    }
+
+    .task-chip {
+        transition: border-color .15s ease, background-color .15s ease;
+    }
+
+    .task-chip:hover {
+        border-color: rgba(0, 136, 255, 0.3);
+        background: #1c1c1c;
+    }
+
+    .task-chip.is-done {
+        opacity: 0.55;
+    }
+
+    .task-chip.is-done .task-title {
+        text-decoration: line-through;
+    }
+
+    .status-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 9999px;
+        flex-shrink: 0;
+    }
+
+    .settings-slide {
+        max-height: 0;
+        opacity: 0;
+        overflow: hidden;
+        transition: max-height .35s cubic-bezier(.2, .8, .2, 1), opacity .25s ease;
+    }
+
+    .settings-slide.is-open {
+        max-height: 420px;
+        opacity: 1;
+    }
+</style>
+<script src="assets/vivid/js/gsap.min.js"></script>
+<script src="assets/vivid/js/motion.js"></script>
+</head>
+
+<body class="font-body-md text-body-md overflow-x-hidden relative min-h-screen">
+
+<canvas class="vivid-canvas" id="vivid-canvas"></canvas>
+<div class="vivid-ambient-orb vivid-ambient-orb-left z-0" aria-hidden="true"></div>
+<div class="vivid-ambient-orb vivid-ambient-orb-right z-0" aria-hidden="true"></div>
+
+<header class="navbar-vivid is-scrolled" id="planner-navbar">
+    <a class="navbar-vivid-brand" href="dashboard.html">Nudge</a>
+    <nav class="navbar-vivid-links hidden md:flex">
+        <a href="planner.html" style="color: var(--vivid-fg);">Planner</a>
+        <a href="coach.html">Coach</a>
+        <a href="#">Quiz</a>
+        <a href="learn.html">Learn</a>
+        <a href="progress.html">Progress</a>
+    </nav>
+    <div class="flex items-center gap-4">
+        <button class="material-symbols-outlined text-on-surface-variant hover:text-white transition-colors" aria-label="Notifications">notifications</button>
+        <a href="profile.html" id="nav-avatar" aria-label="Your profile" class="h-8 w-8 rounded-full flex items-center justify-center font-display-vivid text-sm font-semibold hover:brightness-125 transition-[filter]" style="background: var(--vivid-accent-soft); color: var(--vivid-accent); border: 1px solid rgba(0,136,255,0.3);">A</a>
+    </div>
+</header>
+
+<main class="relative z-10 max-w-6xl mx-auto px-6 md:px-10 pt-28 pb-24" id="planner-main">
+
+    <!-- Header: mode label + Planning Agent framing -->
+    <div class="flex items-start justify-between flex-wrap gap-4 mb-8" id="planner-header">
+        <div>
+            <p class="font-mono-vivid text-xs uppercase tracking-[0.25em] text-[#0088ff] mb-3">Planning Agent</p>
+            <h1 class="font-display-vivid text-3xl md:text-4xl font-light text-white tracking-tight leading-[1.05]">Your week, mapped out.</h1>
+            <p class="text-on-surface-variant mt-2 max-w-xl">Generated from your subjects, exam dates and daily hours. Falls-behind detection replans automatically.</p>
+        </div>
+        <div class="flex items-center gap-3 flex-shrink-0">
+            <button type="button" id="toggle-settings-btn" class="vivid-btn is-neutral is-md">
+                <span class="material-symbols-outlined text-[16px]">tune</span>
+                Plan settings
+            </button>
+            <button type="button" id="replan-btn" class="vivid-btn is-brand is-md">
+                <span class="material-symbols-outlined text-[16px]">autorenew</span>
+                Replan
+            </button>
+        </div>
+    </div>
+
+    <!-- Plan settings — collapsed inputs that generated this roadmap -->
+    <div class="settings-slide mb-6" id="settings-slide">
+        <div class="vivid-card p-6 grid grid-cols-1 sm:grid-cols-4 gap-5">
+            <div>
+                <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-2">Subjects</p>
+                <p class="text-white text-sm font-medium">DBMS, OS, DS, CN</p>
+            </div>
+            <div>
+                <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-2">Daily hours</p>
+                <p class="text-white text-sm font-medium">3.5 hrs / day</p>
+            </div>
+            <div>
+                <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-2">Next exam</p>
+                <p class="text-white text-sm font-medium">DBMS · 9 days</p>
+            </div>
+            <div>
+                <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-2">Revision buffer</p>
+                <p class="text-white text-sm font-medium">Last 20% of days</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Coverage strip — one bar per subject, how much of the roadmap is scheduled -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10" id="planner-coverage">
+        <div class="vivid-card p-5">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">DBMS</p>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden mb-2"><div class="h-full rounded-full" style="width:65%; background: var(--vivid-accent);"></div></div>
+            <p class="text-xs text-on-surface-variant">65% scheduled</p>
+        </div>
+        <div class="vivid-card p-5">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Operating Systems</p>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden mb-2"><div class="h-full rounded-full" style="width:40%; background: var(--vivid-accent);"></div></div>
+            <p class="text-xs text-on-surface-variant">40% scheduled</p>
+        </div>
+        <div class="vivid-card p-5">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Data Structures</p>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden mb-2"><div class="h-full rounded-full" style="width:80%; background: var(--vivid-accent);"></div></div>
+            <p class="text-xs text-on-surface-variant">80% scheduled</p>
+        </div>
+        <div class="vivid-card p-5">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Computer Networks</p>
+            <div class="h-1.5 rounded-full bg-white/5 overflow-hidden mb-2"><div class="h-full rounded-full" style="width:22%; background: var(--vivid-accent);"></div></div>
+            <p class="text-xs text-on-surface-variant">22% scheduled</p>
+        </div>
+    </div>
+
+    <!-- Weekly agenda -->
+    <p class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant mb-4">This week</p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3" id="planner-week">
+
+        <div class="vivid-card day-col p-4">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Mon</p>
+            <div class="space-y-2">
+                <div class="task-chip is-done p-3 rounded-lg border border-white/5 flex items-start gap-2">
+                    <span class="status-dot mt-1.5" style="background:#4ade80;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">DBMS · ER Modeling</p><p class="text-[11px] text-on-surface-variant mt-0.5">45 min</p></div>
+                </div>
+                <div class="task-chip is-done p-3 rounded-lg border border-white/5 flex items-start gap-2">
+                    <span class="status-dot mt-1.5" style="background:#4ade80;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">OS · Scheduling</p><p class="text-[11px] text-on-surface-variant mt-0.5">30 min</p></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="vivid-card day-col p-4">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Tue</p>
+            <div class="space-y-2">
+                <div class="task-chip is-done p-3 rounded-lg border border-white/5 flex items-start gap-2">
+                    <span class="status-dot mt-1.5" style="background:#4ade80;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">DS · Graph Traversal</p><p class="text-[11px] text-on-surface-variant mt-0.5">30 min</p></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="vivid-card day-col p-4">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Wed</p>
+            <div class="space-y-2">
+                <div class="task-chip is-done p-3 rounded-lg border border-white/5 flex items-start gap-2">
+                    <span class="status-dot mt-1.5" style="background:#4ade80;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">CN · IP Addressing</p><p class="text-[11px] text-on-surface-variant mt-0.5">40 min</p></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="vivid-card day-col p-4 is-today" style="border-color: rgba(0,136,255,0.35);">
+            <div class="flex items-center gap-2 mb-3">
+                <p class="font-mono-vivid text-[10px] uppercase tracking-widest" style="color: var(--vivid-accent);">Thu · Today</p>
+            </div>
+            <div class="space-y-2">
+                <div class="task-chip p-3 rounded-lg border border-white/5 flex items-start gap-2" style="background:#141414;">
+                    <span class="status-dot mt-1.5" style="background:#0088ff;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">DBMS · Transactions &amp; Recovery</p><p class="text-[11px] text-on-surface-variant mt-0.5">Weakest topic · 45 min</p></div>
+                </div>
+                <div class="task-chip p-3 rounded-lg border border-white/5 flex items-start gap-2" style="background:#141414;">
+                    <span class="status-dot mt-1.5" style="background:#94a3b8;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">DS · Graph Traversal</p><p class="text-[11px] text-on-surface-variant mt-0.5">Revision · 30 min</p></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="vivid-card day-col p-4">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Fri</p>
+            <div class="space-y-2">
+                <div class="task-chip p-3 rounded-lg border border-white/5 flex items-start gap-2">
+                    <span class="status-dot mt-1.5" style="background:#94a3b8;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">OS · Deadlock Handling</p><p class="text-[11px] text-on-surface-variant mt-0.5">40 min</p></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="vivid-card day-col p-4">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Sat</p>
+            <div class="space-y-2">
+                <div class="task-chip p-3 rounded-lg border border-white/5 flex items-start gap-2" style="border-color: rgba(252,165,165,0.2);">
+                    <span class="status-dot mt-1.5" style="background:#fca5a5;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">DBMS · Normalization</p><p class="text-[11px] text-on-surface-variant mt-0.5">Revision block · 60 min</p></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="vivid-card day-col p-4">
+            <p class="font-mono-vivid text-[10px] uppercase tracking-widest text-on-surface-variant mb-3">Sun</p>
+            <div class="space-y-2">
+                <div class="task-chip p-3 rounded-lg border border-white/5 flex items-start gap-2" style="border-color: rgba(252,165,165,0.2);">
+                    <span class="status-dot mt-1.5" style="background:#fca5a5;"></span>
+                    <div><p class="task-title text-white text-sm font-medium">Mock test · DBMS</p><p class="text-[11px] text-on-surface-variant mt-0.5">Full syllabus · 90 min</p></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+</main>
+
+<script>
+    initVividCanvas('vivid-canvas');
+
+    const toggleBtn = document.getElementById('toggle-settings-btn');
+    const settingsSlide = document.getElementById('settings-slide');
+    toggleBtn?.addEventListener('click', () => settingsSlide.classList.toggle('is-open'));
+
+    const replanBtn = document.getElementById('replan-btn');
+    replanBtn?.addEventListener('click', () => {
+        replanBtn.disabled = true;
+        const original = replanBtn.innerHTML;
+        replanBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">autorenew</span> Replanning…';
+        setTimeout(() => { replanBtn.innerHTML = original; replanBtn.disabled = false; }, 1200);
+    });
+
+    if (typeof gsap !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        gsap.from('#planner-header, #planner-coverage > *, #planner-week > *', {
+            opacity: 0, y: 14, duration: 0.7, stagger: 0.04, ease: 'power2.out'
+        });
+    }
+</script>
+</body>
+
+</html>
