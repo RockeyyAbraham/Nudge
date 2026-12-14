@@ -60,7 +60,13 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY")
 
 # Register the Blueprint from routes/auth.py
 from routes.auth import auth_bp
+from routes.planner import planner_bp
+
 app.register_blueprint(auth_bp, url_prefix='/api/auth')
+app.config["PLANNER_DATABASE"] = os.environ.get("NUDGE_PLANNER_DATABASE") or os.path.join(
+    app.instance_path, "planner.sqlite3"
+)
+app.register_blueprint(planner_bp, url_prefix='/api/planner')
 
 # Serve templates
 @app.route('/')
