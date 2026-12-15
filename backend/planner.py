@@ -1,3 +1,4 @@
+from collections import defaultdict, deque
 from datetime import date, timedelta
 from uuid import UUID, uuid4
 
@@ -59,43 +60,55 @@ def validate_settings(data, today):
             "exam_date": exam.isoformat(), "topics": topics,
         })
 
-    return {"daily_minutes": daily, "revision_percent": revision, "subjects": normalized}
+    start = data.get("preferred_start")
+    if start is not None:
+        start = _integer(start, 0, 1425, "Preferred start")
+    return {"daily_minutes": daily, "revision_percent": revision, "subjects": normalized,
+            "preferred_start": start}
 
 
-def _allocate(tasks, used, subject, topic, kind, minutes, first_day, deadline, daily_minutes):
+def _allocate(tasks, subject, topic, kind, minutes, first_day, deadline, windows):
     day = first_day
     while minutes and day < deadline:
         day_key = day.isoformat()
-        available = daily_minutes - used.get(day_key, 0)
-        block = min(available, minutes)
-        if block >= min(MIN_BLOCK_MINUTES, minutes):
+        for start, end in windows(day):
+            block = min(end - start, minutes)
+            if not minutes or block < min(MIN_BLOCK_MINUTES, minutes):
+                continue
             tasks.append({
                 "id": str(uuid4()), "date": day_key, "subject_id": subject["id"],
                 "code": subject["code"], "topic": topic, "kind": kind,
-                "minutes": block, "completed": False,
+                "start": start, "minutes": block, "completed": False,
             })
-            used[day_key] = used.get(day_key, 0) + block
             minutes -= block
         day += timedelta(days=1)
     return minutes
 
 
-def build_schedule(settings, existing_tasks, today):
+def build_schedule(settings, existing_tasks, today, constraints=None, minute=0, intent=None):
     """Schedule study before each exam and retain completed work on a replan."""
-    tasks = [task for task in existing_tasks if task["completed"]]
-    used = {}
+    constraints = constraints or {}
+    intent = intent or {}
+    tasks = [task for task in timed_tasks(existing_tasks)
+             if task["completed"] or task["kind"] == "Unavailable" or
+             (task.get("manual") and task["date"] >= today.isoformat())]
     completed = {}
     for task in tasks:
-        day = task["date"]
-        used[day] = used.get(day, 0) + task["minutes"]
+        if task["kind"] == "Unavailable":
+            continue
         key = (task["subject_id"], task["topic"].casefold(), task["kind"])
         completed[key] = completed.get(key, 0) + task["minutes"]
 
     unscheduled = []
-    daily = settings["daily_minutes"]
     revision_percent = settings["revision_percent"]
-    subjects = sorted(settings["subjects"], key=lambda subject: subject["exam_date"])
+    priority = intent.get("subject_id") if intent.get("action") == "prioritize" else None
+    subjects = sorted(settings["subjects"], key=lambda subject: (
+        subject["id"] != priority, subject["exam_date"]))
     revision_work = []
+
+    def windows(day):
+        return available_windows(settings, constraints, tasks, day, today, minute)
+
     for subject in subjects:
         deadline = date.fromisoformat(subject["exam_date"])
         if deadline <= today:
@@ -103,27 +116,167 @@ def build_schedule(settings, existing_tasks, today):
         days = (deadline - today).days
         # With a short runway, leave at least one day for new study.
         reserved = min(days - 1, (days * revision_percent + 99) // 100)
+        extra = constraints.get("revision_targets", {}).get(subject["id"], 0)
+        if extra:
+            reserved = min(days - 1, max(reserved, (extra + settings["daily_minutes"] - 1) // settings["daily_minutes"]))
         revision_start = deadline - timedelta(days=reserved)
+        study_deadline = revision_start
+        if subject["id"] == priority and intent.get("date"):
+            study_deadline = max(today, min(study_deadline, date.fromisoformat(intent["date"])))
+        revision_each = (extra + len(subject["topics"]) - 1) // len(subject["topics"])
         for topic in subject["topics"]:
             key = (subject["id"], topic.casefold())
             remaining = max(0, STUDY_MINUTES - completed.get((*key, "Study"), 0))
             if remaining:
-                remaining = _allocate(tasks, used, subject, topic, "Study", remaining, today, revision_start, daily)
+                remaining = _allocate(tasks, subject, topic, "Study", remaining, today, study_deadline, windows)
+            if remaining and study_deadline < revision_start:
+                remaining = _allocate(tasks, subject, topic, "Study", remaining, study_deadline, revision_start, windows)
             if remaining:
                 unscheduled.append({
                     "code": subject["code"], "topic": topic, "minutes": remaining, "kind": "Study",
                 })
-            elif reserved:
-                revision_work.append((subject, topic, revision_start, deadline))
+            elif reserved or extra:
+                revision_work.append((subject, topic, revision_start if reserved else today, deadline, max(30, revision_each)))
 
-    for subject, topic, start, deadline in revision_work:
+    for subject, topic, start, deadline, target in revision_work:
         key = (subject["id"], topic.casefold(), "Revision")
-        remaining = max(0, 30 - completed.get(key, 0))
-        remaining = _allocate(tasks, used, subject, topic, "Revision", remaining, start, deadline, daily)
+        remaining = max(0, target - completed.get(key, 0))
+        placements = [(task["date"], task["start"] + task["minutes"]) for task in tasks
+                      if task["kind"] == "Study" and task["subject_id"] == subject["id"]
+                      and task["topic"].casefold() == key[1]]
+        study_date, study_end = max(placements, default=("", 0))
+        if study_date:
+            start = max(start, date.fromisoformat(study_date))
+
+        def revision_windows(day):
+            after = study_end if day.isoformat() == study_date else 0
+            return available_windows(settings, constraints, tasks, day, today, minute, after)
+
+        remaining = _allocate(tasks, subject, topic, "Revision", remaining, start, deadline, revision_windows)
         if remaining:
             unscheduled.append({
                 "code": subject["code"], "topic": topic, "minutes": remaining, "kind": "Revision",
             })
 
-    tasks.sort(key=lambda task: task["date"])
+    tasks.sort(key=lambda task: (task["date"], task["start"]))
     return tasks, unscheduled
+
+
+def reconcile_proposal_ids(tasks, existing_tasks):
+    """Match equivalent sessions so the proposal can describe moves."""
+    pinned = {task["id"] for task in tasks if task["completed"] or task.get("manual") or task["kind"] == "Unavailable"}
+    consumed = set()
+    old = [task for task in existing_tasks if task["id"] not in pinned]
+
+    def signature(task, exact):
+        work = (task["subject_id"], task["topic"], task["kind"], task["minutes"])
+        return (*work, task["date"], task["start"]) if exact else work
+
+    for exact in (True, False):
+        available = defaultdict(deque)
+        for task in old:
+            if task["id"] not in consumed:
+                available[signature(task, exact)].append(task["id"])
+        for task in tasks:
+            if task["id"] in pinned:
+                continue
+            matches = available[signature(task, exact)]
+            if matches:
+                task["id"] = matches.popleft()
+                pinned.add(task["id"])
+                consumed.add(task["id"])
+
+
+def timed_tasks(tasks):
+    """Give date-only plans deterministic times without changing their ordering."""
+    result = []
+    used = {}
+    for original in tasks:
+        task = dict(original)
+        day = task["date"]
+        task.setdefault("start", used.get(day, 0))
+        used[day] = max(used.get(day, 0), task["start"] + task["minutes"])
+        result.append(task)
+    return result
+
+
+def occurs(task, day):
+    key = day.isoformat()
+    return task["date"] == key or (
+        task.get("weekly") and key > task["date"] and
+        date.fromisoformat(task["date"]).weekday() == day.weekday())
+
+
+def capacity(settings, constraints, day):
+    if day.weekday() in constraints.get("free_weekdays", []):
+        return 0
+    return min(settings["daily_minutes"], constraints.get("daily_limits", {}).get(day.isoformat(), 1440))
+
+
+def available_windows(settings, constraints, tasks, day, today, minute=0, after=0):
+    relevant = [task for task in tasks if occurs(task, day)]
+    remaining = capacity(settings, constraints, day) - sum(
+        task["minutes"] for task in relevant if task["kind"] != "Unavailable")
+    if remaining <= 0:
+        return
+    preferred = settings.get("preferred_start")
+    lower = max(minute if day == today else 0, after, preferred or 0)
+    # With no preference, use the current time as the first choice on future days.
+    first = max(lower, minute)
+    ranges = [(first, 1440), (lower, first)]
+    busy = sorted((task["start"], task["start"] + task["minutes"]) for task in relevant)
+    for start, end in ranges:
+        for occupied_start, occupied_end in busy + [(end, end)]:
+            if occupied_start >= end:
+                occupied_start = end
+            stop = min(occupied_start, start + remaining)
+            if stop > start:
+                yield start, stop
+                remaining -= stop - start
+            if occupied_start >= end or remaining <= 0:
+                break
+            start = max(start, occupied_end)
+
+
+def calendar_task(data, settings, existing=None):
+    if not isinstance(data, dict):
+        raise ValueError("Enter valid session details.")
+    kind = data.get("kind")
+    if kind not in ("Study", "Revision", "Practice", "Unavailable"):
+        raise ValueError("Choose a session type.")
+    topic = _required_text(data.get("topic"), 120, "Topic or activity")
+    try:
+        day = date.fromisoformat(data.get("date")).isoformat()
+    except (TypeError, ValueError):
+        raise ValueError("Enter a valid date.") from None
+    start = _integer(data.get("start"), 0, 1439, "Start time")
+    minutes = _integer(data.get("minutes"), 1, 1440 - start, "Duration")
+    task = {"id": existing["id"] if existing else str(uuid4()), "manual": True,
+            "kind": kind, "topic": topic, "date": day, "start": start, "minutes": minutes,
+            "completed": data.get("completed") is True and kind != "Unavailable"}
+    if kind == "Unavailable":
+        task.update(subject_id="", code="", weekly=data.get("weekly") is True)
+    else:
+        subject = next((item for item in settings["subjects"] if item["id"] == data.get("subject_id")), None)
+        if not subject:
+            raise ValueError("Choose a subject from Planner settings.")
+        if not task["completed"] and day >= subject["exam_date"]:
+            raise ValueError("Schedule this session before its exam date.")
+        task.update(subject_id=subject["id"], code=subject["code"])
+    return task
+
+
+def validate_placement(task, others, settings, constraints):
+    day = date.fromisoformat(task["date"])
+    scheduled = task["minutes"]
+    for other in others:
+        if other["date"] == task["date"] and other["kind"] != "Unavailable":
+            scheduled += other["minutes"]
+        other_day = date.fromisoformat(other["date"])
+        if not (occurs(other, day) or occurs(task, other_day)):
+            continue
+        if task["start"] < other["start"] + other["minutes"] and other["start"] < task["start"] + task["minutes"]:
+            raise ValueError(f"This time overlaps with {other['topic']}.")
+    if task["kind"] != "Unavailable" and not task["completed"]:
+        if scheduled > capacity(settings, constraints, day):
+            raise ValueError("This session exceeds the study capacity for that day.")

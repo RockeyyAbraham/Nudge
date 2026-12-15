@@ -88,5 +88,15 @@ Upcoming work focuses on Phase 2 (Planner Core), including study roadmap generat
 
 MVP targets the Planner and Coach modules.
 
+### Planner chat setup
+
+The Planner chat handles common requests locally, including time limits, days off,
+missed sessions and preferred study hours. For broader request interpretation, install
+`langchain` and `langchain-google-genai` in the Flask environment and set
+`NUDGE_GEMINI_MODEL` and `GEMINI_API_KEY` in `backend/.env`. When enabled, Gemini
+receives the chat and can read schedule and exam context through the Coaching Agent's
+tools. The Planner calculates proposed changes on the server and saves them after the
+student accepts.
+
 
 

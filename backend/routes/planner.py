@@ -3,10 +3,13 @@ import sqlite3
 from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
 
-from planner import DEFAULT_SETTINGS, build_schedule, validate_settings
+from coach import interpret, interpret_locally, propose_adjustment
+from planner import (DEFAULT_SETTINGS, build_schedule, calendar_task, timed_tasks,
+                     validate_placement, validate_settings)
 from routes.auth import _get_user_from_bearer, _require_supabase, _value
 
 
@@ -28,6 +31,14 @@ def _connect():
                 document TEXT NOT NULL
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS planner_proposals (
+                user_id TEXT PRIMARY KEY,
+                token TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                document TEXT NOT NULL
+            )
+        """)
     except sqlite3.Error:
         connection.close()
         raise
@@ -43,13 +54,22 @@ def _read(connection, user_id):
     return {"version": 0, "settings": DEFAULT_SETTINGS, "tasks": [], "unscheduled": []}
 
 
-def _mutate(user_id, version, update):
+def _snapshot(plan):
+    return {key: value for key, value in plan.items() if key not in ("version", "_undo")}
+
+
+def _mutate(user_id, version, update, undo=False):
     with closing(_connect()) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         plan = _read(connection, user_id)
         if type(version) is not int or version != plan["version"]:
             raise PlanConflict
-        update(plan)
+        before = json.loads(json.dumps(_snapshot(plan)))
+        update(plan, connection)
+        if undo:
+            plan.pop("_undo", None)
+        else:
+            plan["_undo"] = before
         plan["version"] += 1
         connection.execute("""
             INSERT INTO study_plans (user_id, document) VALUES (?, ?)
@@ -78,12 +98,19 @@ def _today(data):
 
 def _plan_response(user, plan):
     email = _value(user, "email") or ""
-    return jsonify({**plan, "initial": email[:1].upper()})
+    return jsonify({**_snapshot(plan), "tasks": timed_tasks(plan["tasks"]), "version": plan["version"],
+                    "can_undo": "_undo" in plan, "initial": email[:1].upper()})
 
 
 @planner_bp.route("", methods=["GET", "PUT"])
 @planner_bp.post("/replan")
 @planner_bp.patch("/tasks/<task_id>")
+@planner_bp.delete("/tasks/<task_id>")
+@planner_bp.post("/tasks")
+@planner_bp.post("/undo")
+@planner_bp.post("/proposal")
+@planner_bp.post("/proposal/accept")
+@planner_bp.post("/proposal/reject")
 def study_plan(task_id=None):
     if not request.headers.get("Authorization", "").startswith("Bearer "):
         return _error("Sign in to use your study planner.", 401)
@@ -109,27 +136,114 @@ def study_plan(task_id=None):
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or type(data.get("version")) is not int:
             return _error("Send a valid plan version.", 400)
-        if task_id is not None:
-            if type(data.get("completed")) is not bool:
-                return _error("Send a valid completion status.", 400)
+        today = _today(data)
+        minute = data.get("minute", 0)
+        if type(minute) is not int or not 0 <= minute < 1440:
+            raise ValueError("Enter a valid local time.")
+        action = request.url_rule.rule.removeprefix("/api/planner")
 
-            def update(plan):
-                for task in plan["tasks"]:
-                    if task["id"] == task_id:
-                        task["completed"] = data["completed"]
-                        return
-                raise LookupError
+        if action == "/proposal":
+            message = data.get("message")
+            if not isinstance(message, str) or not 1 <= len(message.strip()) <= 1200:
+                raise ValueError("Enter a planning request of up to 1,200 characters.")
+            history = data.get("history", [])
+            if not isinstance(history, list):
+                raise ValueError("Enter valid conversation history.")
+            history = [{"role": item["role"], "content": item["content"][:1200]} for item in history[-12:]
+                       if isinstance(item, dict) and item.get("role") in ("user", "assistant")
+                       and isinstance(item.get("content"), str)]
+            with closing(_connect()) as connection:
+                plan = _read(connection, user_id)
+            if plan["version"] != data["version"]:
+                raise PlanConflict
+            plan["tasks"] = timed_tasks(plan["tasks"])
+            try:
+                intent = interpret(message, history, plan, today, minute)
+            except Exception as exc:
+                current_app.logger.warning("Planner model unavailable (%s), using local interpretation.", type(exc).__name__)
+                intent = interpret_locally(message, plan, today)
+            proposal, reply = propose_adjustment(plan, intent, today, minute)
+            with closing(_connect()) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if _read(connection, user_id)["version"] != data["version"]:
+                    raise PlanConflict
+                connection.execute("DELETE FROM planner_proposals WHERE user_id = ?", (user_id,))
+                if not proposal:
+                    return jsonify({"message": reply, "proposal": None})
+                token = str(uuid4())
+                connection.execute("INSERT INTO planner_proposals VALUES (?, ?, ?, ?)",
+                                   (user_id, token, data["version"], json.dumps(proposal)))
+            return jsonify({"message": reply, "proposal": {**proposal, "token": token}})
+
+        if action == "/proposal/reject":
+            with closing(_connect()) as connection, connection:
+                connection.execute("DELETE FROM planner_proposals WHERE user_id = ? AND token = ?",
+                                   (user_id, data.get("token") if isinstance(data.get("token"), str) else ""))
+            return jsonify({"message": "Proposal discarded."})
+
+        if action == "/proposal/accept":
+            def update(plan, connection):
+                token = data.get("token")
+                if not isinstance(token, str):
+                    raise LookupError
+                row = connection.execute(
+                    "SELECT document FROM planner_proposals WHERE user_id = ? AND token = ? AND version = ?",
+                    (user_id, token, plan["version"]),
+                ).fetchone()
+                if not row:
+                    raise PlanConflict
+                proposal = json.loads(row[0])
+                plan.update({key: proposal[key] for key in ("settings", "constraints", "tasks", "unscheduled")})
+                connection.execute("DELETE FROM planner_proposals WHERE user_id = ?", (user_id,))
+        elif action == "/undo":
+            def update(plan, _connection):
+                previous = plan.get("_undo")
+                if previous is None:
+                    raise ValueError("There is no change to undo.")
+                for key in _snapshot(plan):
+                    del plan[key]
+                plan.update(previous)
+        elif task_id is not None or action == "/tasks":
+            def update(plan, _connection):
+                tasks = timed_tasks(plan["tasks"])
+                original = next((task for task in tasks if task["id"] == task_id), None)
+                if task_id and not original:
+                    raise LookupError
+                if request.method == "DELETE":
+                    tasks.remove(original)
+                elif "task" in data:
+                    task = calendar_task(data["task"], plan["settings"], original)
+                    others = [item for item in tasks if item is not original]
+                    validate_placement(task, others, plan["settings"], plan.get("constraints", {}))
+                    tasks = [*others, task]
+                elif original and type(data.get("completed")) is bool and original["kind"] != "Unavailable":
+                    original["completed"] = data["completed"]
+                else:
+                    raise ValueError("Send valid session details or completion status.")
+                plan["tasks"] = sorted(tasks, key=lambda task: (task["date"], task["start"]))
         else:
-            today = _today(data)
-
-            def update(plan):
+            def update(plan, _connection):
                 if request.method == "PUT":
                     plan["settings"] = validate_settings(data.get("settings"), today)
+                    constraints = plan.get("constraints", {})
+                    limits = data.get("remove_limits", [])
+                    weekdays = data.get("remove_weekdays", [])
+                    if (not isinstance(limits, list) or any(not isinstance(day, str) for day in limits)
+                            or not isinstance(weekdays, list) or any(type(day) is not int for day in weekdays)):
+                        raise ValueError("Enter valid constraints to remove.")
+                    if "daily_limits" in constraints:
+                        constraints["daily_limits"] = {day: limit for day, limit in constraints["daily_limits"].items()
+                                                       if day not in limits}
+                    if "free_weekdays" in constraints:
+                        constraints["free_weekdays"] = [day for day in constraints["free_weekdays"] if day not in weekdays]
+                    valid = {subject["id"] for subject in plan["settings"]["subjects"]}
+                    plan["tasks"] = [task for task in plan["tasks"] if task["completed"] or
+                                     task["kind"] == "Unavailable" or task["subject_id"] in valid]
                 plan["tasks"], plan["unscheduled"] = build_schedule(
-                    plan["settings"], plan["tasks"], today
+                    plan["settings"], plan["tasks"], today, plan.get("constraints"), minute
                 )
 
-        return _plan_response(user, _mutate(user_id, data["version"], update))
+        return _plan_response(user, _mutate(user_id, data["version"], update, undo=action == "/undo"))
     except PlanConflict:
         return _error("The plan changed in another tab. Reload it and try again.", 409)
     except LookupError:

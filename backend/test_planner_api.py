@@ -54,6 +54,60 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(replanned.json["tasks"][0]["id"], task["id"])
         self.assertTrue(replanned.json["tasks"][0]["completed"])
 
+    def test_timed_sessions_unavailability_and_undo(self):
+        today = datetime.now(timezone.utc).date()
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        subject = {"name": "Databases", "code": "DBMS", "topics": ["Recovery"],
+                   "exam_date": (today + timedelta(days=12)).isoformat()}
+        plan = self.call("PUT", version=0, settings={
+            "daily_minutes": 120, "revision_percent": 0, "subjects": [subject],
+        }).json
+        block = {"kind": "Unavailable", "topic": "College", "date": tomorrow,
+                 "weekly": True, "start": 1320, "minutes": 90}
+        blocked = self.call("POST", "/tasks", version=1, task=block)
+        self.assertEqual(blocked.status_code, 200)
+        session = {"kind": "Practice", "topic": "Recovery", "date": tomorrow,
+                   "subject_id": plan["settings"]["subjects"][0]["id"], "start": 1350, "minutes": 30}
+        self.assertEqual(self.call("POST", "/tasks", version=2, task=session).status_code, 400)
+        session["date"] = (today + timedelta(days=8)).isoformat()
+        self.assertEqual(self.call("POST", "/tasks", version=2, task=session).status_code, 400)
+        session.update(date=tomorrow, start=1410)
+        created = self.call("POST", "/tasks", version=2, task=session)
+        self.assertEqual(created.status_code, 200, created.get_data(as_text=True))
+        task = next(task for task in created.json["tasks"] if task["kind"] == "Practice")
+        updated = self.call("PATCH", f"/tasks/{task['id']}", version=3,
+                            task={**session, "start": 1200, "minutes": 45})
+        self.assertEqual(updated.status_code, 200)
+        undone = self.call("POST", "/undo", version=4)
+        self.assertEqual(undone.json["tasks"], created.json["tasks"])
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_proposal_requires_confirmation_and_current_version(self):
+        today = datetime.now(timezone.utc).date()
+        plan = self.call("PUT", version=0, today=today.isoformat(), settings={
+            "daily_minutes": 120, "revision_percent": 0,
+            "subjects": [{"name": "Databases", "code": "DBMS",
+                          "exam_date": (today + timedelta(days=8)).isoformat(), "topics": ["Recovery", "Indexes"]}],
+        }).json
+        completed = self.call("PATCH", f"/tasks/{plan['tasks'][0]['id']}", version=1, completed=True).json
+        draft = self.call("POST", "/proposal", version=2, today=today.isoformat(),
+                          message="I prefer studying after 10 PM")
+        self.assertEqual(draft.status_code, 200, draft.get_data(as_text=True))
+        proposal = draft.json["proposal"]
+        self.assertEqual(self.call("GET").json, completed)
+        self.assertEqual(self.call("POST", "/proposal/accept", user="bob", version=0,
+                                   token=proposal["token"]).status_code, 409)
+        self.assertEqual(self.call("POST", "/proposal/reject", version=2, token=proposal["token"]).status_code, 200)
+        self.assertEqual(self.call("POST", "/proposal/accept", version=2, token=proposal["token"]).status_code, 409)
+        proposal = self.call("POST", "/proposal", version=2, today=today.isoformat(),
+                             message="I prefer studying after 10 PM").json["proposal"]
+        accepted = self.call("POST", "/proposal/accept", version=2, token=proposal["token"])
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.json["settings"]["preferred_start"], 1320)
+        self.assertIn(completed["tasks"][0], accepted.json["tasks"])
+        self.assertTrue(all(task["start"] >= 1320 for task in accepted.json["tasks"] if not task["completed"]))
+        self.assertEqual(self.call("POST", "/proposal/accept", version=2, token=proposal["token"]).status_code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()
