@@ -48,24 +48,31 @@
             <div class="planner-section-heading">
                 <div>
                     <h2 id="schedule-title">Study schedule</h2>
-                    <p id="week-range"></p>
+                    <p id="calendar-range" aria-live="polite"></p>
                 </div>
-                <div class="planner-actions week-actions">
-                    <button type="button" id="previous-week" aria-label="Previous week">‹</button>
-                    <button type="button" id="go-today">Today</button>
-                    <button type="button" id="next-week" aria-label="Next week">›</button>
+                <div class="planner-actions calendar-actions">
+                    <div class="planner-actions" role="group" aria-label="Calendar navigation">
+                        <button type="button" id="previous-period" aria-label="Previous week">‹</button>
+                        <button type="button" id="go-today">Today</button>
+                        <button type="button" id="next-period" aria-label="Next week">›</button>
+                    </div>
+                    <div class="calendar-views" id="calendar-views" role="group" aria-label="Calendar view">
+                        <button type="button" data-view="week" aria-pressed="true">Week</button>
+                        <button type="button" data-view="month" aria-pressed="false">Month</button>
+                    </div>
                 </div>
             </div>
             <div class="schedule-layout">
                 <div class="planner-panel calendar-panel">
                     <div class="calendar-scroll">
-                        <div class="calendar-grid" id="calendar-grid" aria-label="Days of the study week"></div>
+                        <div class="calendar-grid" id="calendar-grid" role="group" aria-labelledby="calendar-range"></div>
                     </div>
                     <div class="subject-legend" id="subject-legend" aria-label="Subject colors"></div>
                 </div>
                 <aside class="planner-panel selected-day" aria-labelledby="selected-date">
                     <p class="planner-caption">Selected day</p>
                     <h3 id="selected-date"></h3>
+                    <ul id="selected-exams" aria-label="Exams" hidden></ul>
                     <p id="selected-minutes"></p>
                     <progress id="daily-progress" value="0" max="1" aria-label="Daily time scheduled"></progress>
                     <ul id="selected-tasks"></ul>

@@ -5,6 +5,8 @@
   --muted: #a9b9cd;
   --accent-text: #8fc8ff;
   --track: #29374a;
+  --exam-text: #ffb0aa;
+  --exam-surface: #3b2029;
   margin: 0;
   color-scheme: dark;
   min-height: 100vh;
@@ -85,6 +87,10 @@
 .planner-page progress::-moz-progress-bar { background: currentColor; border-radius: 1rem; }
 
 .schedule-layout { margin-top: 1rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(12.5rem, 24%); gap: .8rem; }
+.calendar-actions { flex-wrap: wrap; }
+.calendar-views { display: flex; gap: .15rem; padding: .2rem; background: var(--panel); border: 1px solid var(--line); border-radius: .65rem; }
+.planner-page .calendar-views button { min-height: 2.15rem; padding: .35rem .65rem; color: var(--muted); border-color: transparent; border-radius: .4rem; }
+.planner-page .calendar-views button[aria-pressed="true"] { background: #162a42; border-color: #285480; color: var(--accent-text); }
 .calendar-panel { overflow: hidden; }
 .calendar-scroll { overflow-x: auto; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(5.25rem, 1fr)); min-height: 22rem; }
@@ -102,8 +108,8 @@
   padding: .65rem .45rem;
 }
 .planner-page .calendar-day:last-child { border-right: 0; }
-.planner-page .calendar-day[aria-pressed="true"] { border-top-color: var(--vivid-accent); background: #162a42; }
-.calendar-day:focus-visible { outline-offset: -3px; }
+.planner-page button.calendar-day[aria-pressed="true"] { border-top-color: var(--vivid-accent); background: #162a42; }
+.planner-page .calendar-day:focus-visible { outline-offset: -3px; }
 .calendar-weekday { color: var(--muted); font-size: .75rem; }
 .calendar-date { font-size: 1.45rem; line-height: 1.05; margin-bottom: .25rem; }
 .calendar-day[aria-current="date"] .calendar-date::after { content: '•'; color: var(--accent-text); padding-left: .2em; }
@@ -122,13 +128,57 @@
 .calendar-task[data-completed] { opacity: .58; }
 .calendar-task strong { font-weight: 800; }
 .calendar-more { font-size: .75rem; color: var(--muted); }
+.calendar-day[data-exam] .calendar-date { color: var(--exam-text); }
+.calendar-exam {
+  display: flex;
+  gap: .3rem;
+  align-items: baseline;
+  min-width: 0;
+  padding: .3rem .4rem;
+  border-left: 2px solid var(--exam-text);
+  border-radius: .35rem;
+  background: var(--exam-surface);
+  color: var(--exam-text);
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.calendar-grid[data-view="month"] { grid-template-columns: repeat(7, minmax(0, 1fr)); min-height: 0; }
+.schedule-layout:has(.calendar-grid[data-view="month"]) .selected-day { align-self: start; }
+.calendar-column { padding: .5rem 0; border-bottom: 1px solid var(--line); color: var(--muted); text-align: center; font-size: .75rem; }
+.calendar-column span + span { display: none; }
+.planner-page .calendar-grid[data-view="month"] .calendar-day {
+  min-height: 6.5rem;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  padding: .4rem;
+  gap: .25rem;
+}
+.planner-page .calendar-grid[data-view="month"] .calendar-day:nth-child(7n) { border-right: 0; }
+.planner-page .calendar-grid[data-view="month"] .calendar-day:nth-last-child(-n+7) { border-bottom: 0; }
+.calendar-grid[data-view="month"] .calendar-date { font-size: 1rem; margin-bottom: .1rem; }
+.calendar-day[data-outside-month] .calendar-date { color: var(--muted); }
+.calendar-day[data-outside-month][data-exam] .calendar-date { color: var(--exam-text); }
+.calendar-grid[data-view="month"] .calendar-task, .calendar-grid[data-view="month"] .calendar-exam {
+  display: flex;
+  gap: .25rem;
+  padding: .2rem .3rem;
+  line-height: 1.2;
+}
+.calendar-grid[data-view="month"] .calendar-day :is(.calendar-task, .calendar-exam) > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calendar-grid[data-view="month"] .calendar-day :is(.calendar-task, .calendar-exam) strong { flex-shrink: 0; max-width: 100%; }
 .subject-legend { display: flex; flex-wrap: wrap; gap: .45rem .85rem; padding: .8rem; border-top: 1px solid var(--line); color: var(--muted); }
 .subject-legend:empty { display: none; }
 .subject-dot::before { content: ''; display: inline-block; width: .5rem; height: .5rem; margin-right: .4rem; background: var(--subject-color, var(--accent-text)); border-radius: 50%; }
+.exam-dot { --subject-color: var(--exam-text); }
 .selected-day { padding: 1rem; }
 .selected-day h3 { margin: .45rem 0 .65rem; }
 .selected-day p:not(.planner-caption) { color: var(--muted); margin-bottom: .55rem; }
 .selected-day ul, .coverage-topics { list-style: none; padding: 0; margin: .8rem 0 0; }
+#selected-exams { display: grid; gap: .35rem; margin: 0 0 .7rem; }
 .selected-task { display: grid; grid-template-columns: 1fr auto; gap: .45rem; align-items: start; padding: .7rem 0; border-top: 1px solid var(--line); }
 .selected-task strong, .selected-task small { display: block; overflow-wrap: anywhere; }
 .selected-task small { margin: .3rem 0 0 .9rem; }
@@ -180,14 +230,24 @@
 @media (max-width: 55rem) {
   .schedule-layout { grid-template-columns: minmax(0, 1fr) minmax(11rem, 28%); }
 }
+@media (max-width: 52rem) {
+  .calendar-grid[data-view="month"] .calendar-day :is(.calendar-task, .calendar-exam, .calendar-more) > span { display: none; }
+}
 @media (max-width: 42rem) {
   .planner-wrap { width: calc(100% - 1.5rem); }
   .planner-nav { grid-template-columns: 1fr 1fr; gap: .25rem; padding-top: .65rem; }
   .planner-nav nav { grid-row: 2; grid-column: 1 / -1; overflow-x: auto; }
   .planner-page main { padding-top: 1.45rem; }
   .planner-heading { align-items: start; flex-direction: column; }
+  .planner-section-heading:has(.calendar-actions) { align-items: start; flex-direction: column; gap: .65rem; }
   .planner-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .schedule-layout { grid-template-columns: minmax(0, 1fr); }
   .calendar-grid { min-height: 15rem; }
   .subject-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 30rem) {
+  .calendar-column span:first-child { display: none; }
+  .calendar-column span + span { display: inline; }
+  .planner-page .calendar-grid[data-view="month"] .calendar-day { min-height: 5rem; padding-inline: .2rem; }
+  .calendar-grid[data-view="month"] :is(.calendar-task, .calendar-exam) { padding-inline: .15rem; font-size: .68rem; }
 }

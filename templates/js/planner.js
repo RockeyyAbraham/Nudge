@@ -2,7 +2,9 @@
 
 const byId = (id) => document.getElementById(id);
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const monthFormat = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 const shortWeekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const narrowWeekday = new Intl.DateTimeFormat(undefined, { weekday: "narrow" });
 const fullDay = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 const subjectColors = ["#7db6ff", "#ad9df4", "#71c8e8", "#a8cbff", "#a6b8f6", "#7cd2ca"];
 const STUDY_MINUTES = 60;
@@ -10,6 +12,8 @@ const dialog = byId("settings-dialog");
 const settingsForm = byId("settings-form");
 const subjectForms = byId("settings-subjects");
 const calendar = byId("calendar-grid");
+const calendarViews = byId("calendar-views");
+let calendarView = "week";
 let selectedDate = new Date();
 let plan = null;
 let busy = false;
@@ -32,6 +36,26 @@ function parseDate(value) {
 
 function mondayFor(day) {
     return addDays(day, -((day.getDay() + 6) % 7));
+}
+
+function daysForMonth(day) {
+    const first = new Date(day.getFullYear(), day.getMonth(), 1, 12);
+    const last = new Date(day.getFullYear(), day.getMonth() + 1, 0, 12);
+    const start = mondayFor(first);
+    const length = Math.ceil((last.getDate() + (first.getDay() + 6) % 7) / 7) * 7;
+    return Array.from({ length }, (_, offset) => addDays(start, offset));
+}
+
+function moveCalendar(direction) {
+    if (calendarView === "month") {
+        const target = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + direction, 1, 12);
+        const last = new Date(target.getFullYear(), target.getMonth() + 1, 0, 12);
+        target.setDate(Math.min(selectedDate.getDate(), last.getDate()));
+        selectedDate = target;
+    } else {
+        selectedDate = addDays(selectedDate, direction * 7);
+    }
+    render();
 }
 
 function duration(minutes) {
@@ -115,41 +139,79 @@ function renderStats(tasksByDate, week) {
     }
 }
 
-function renderCalendar(week, tasksByDate, today, selectedKey) {
-    const buttons = week.map((day) => {
+function renderCalendar(days, tasksByDate, examsByDate, today, selectedKey) {
+    const monthly = calendarView === "month";
+    const headers = monthly ? days.slice(0, 7).map((day) => {
+        const label = element("div", undefined, "calendar-column");
+        label.setAttribute("aria-hidden", "true");
+        label.append(element("span", shortWeekday.format(day)), element("span", narrowWeekday.format(day)));
+        return label;
+    }) : [];
+    const buttons = days.map((day) => {
         const key = dateKey(day);
         const tasks = tasksByDate.get(key) || [];
+        const exams = examsByDate.get(key) || [];
         const button = element("button", undefined, "calendar-day");
         button.type = "button";
         button.dataset.date = key;
-        button.setAttribute("aria-label", `${fullDay.format(day)}, ${tasks.length} study blocks`);
+        const examLabels = exams.map((exam) => `${exam.name} exam`);
+        const taskLabel = `${tasks.length} study ${tasks.length === 1 ? "block" : "blocks"}`;
+        button.setAttribute("aria-label", [fullDay.format(day), ...examLabels, taskLabel].join(", "));
         button.setAttribute("aria-pressed", String(key === selectedKey));
+        button.toggleAttribute("data-exam", exams.length > 0);
+        button.toggleAttribute("data-outside-month", monthly && day.getMonth() !== selectedDate.getMonth());
         if (key === today) button.setAttribute("aria-current", "date");
-        button.append(element("span", shortWeekday.format(day), "calendar-weekday"), element("strong", day.getDate(), "calendar-date"));
-        for (const task of tasks.slice(0, 4)) {
+        if (!monthly) button.append(element("span", shortWeekday.format(day), "calendar-weekday"));
+        button.append(element("strong", day.getDate(), "calendar-date"));
+        const eventLimit = monthly ? 2 : 4;
+        for (const exam of exams.slice(0, eventLimit)) {
+            const badge = element("span", undefined, "calendar-exam");
+            badge.append(element("strong", exam.code), element("span", "Exam"));
+            badge.title = `${exam.name} exam`;
+            button.append(badge);
+        }
+        for (const task of tasks.slice(0, Math.max(0, eventLimit - exams.length))) {
             const card = element("span", undefined, "calendar-task");
             colorSubject(card, task.subject_id);
             card.toggleAttribute("data-completed", task.completed);
-            card.append(element("strong", task.code), element("span", task.topic),
-                element("small", `${task.completed ? "✓ " : ""}${duration(task.minutes)}`));
+            card.append(element("strong", task.code), element("span", task.topic));
+            if (monthly) {
+                card.title = `${task.code} · ${task.topic}`;
+            } else {
+                card.append(element("small", `${task.completed ? "✓ " : ""}${duration(task.minutes)}`));
+            }
             button.append(card);
         }
-        if (tasks.length > 4) button.append(element("span", `+${tasks.length - 4} more`, "calendar-more"));
+        const hiddenEvents = exams.length + tasks.length - eventLimit;
+        if (hiddenEvents > 0) {
+            const more = element("span", undefined, "calendar-more");
+            more.append(`+${hiddenEvents}`, element("span", " more"));
+            button.append(more);
+        }
         return button;
     });
-    calendar.replaceChildren(...buttons);
+    calendar.dataset.view = calendarView;
+    calendar.replaceChildren(...headers, ...buttons);
     const legend = (plan?.settings.subjects || []).map((subject) => {
         const item = element("span", subject.code, "subject-dot");
         colorSubject(item, subject.id);
         return item;
     });
+    if (examsByDate.size) legend.push(element("span", "Exam", "subject-dot exam-dot"));
     byId("subject-legend").replaceChildren(...legend);
 }
 
-function renderSelectedDay(tasks) {
+function renderSelectedDay(tasks, exams) {
     const daily = plan?.settings.daily_minutes;
     const scheduled = tasks.reduce((sum, task) => sum + task.minutes, 0);
     byId("selected-date").textContent = fullDay.format(selectedDate);
+    const examList = byId("selected-exams");
+    examList.hidden = !exams.length;
+    examList.replaceChildren(...exams.map((exam) => {
+        const row = element("li", undefined, "calendar-exam");
+        row.append(element("strong", exam.code), element("span", `${exam.name} exam`));
+        return row;
+    }));
     byId("selected-minutes").textContent = daily ? `${duration(scheduled)} / ${duration(daily)}` : "";
     progress("daily-progress", scheduled, daily || 1);
     const rows = tasks.map((task) => {
@@ -237,16 +299,30 @@ function render() {
     const selectedKey = dateKey(selectedDate);
     const monday = mondayFor(selectedDate);
     const week = Array.from({ length: 7 }, (_, offset) => addDays(monday, offset));
-    byId("week-range").textContent = `${dateFormat.format(monday)} – ${dateFormat.format(week[6])}, ${week[6].getFullYear()}`;
+    const monthly = calendarView === "month";
+    const rangeLabel = monthly ? monthFormat.format(selectedDate)
+        : `${dateFormat.format(monday)} – ${dateFormat.format(week[6])}, ${week[6].getFullYear()}`;
+    const range = byId("calendar-range");
+    if (range.textContent !== rangeLabel) range.textContent = rangeLabel;
+    byId("previous-period").setAttribute("aria-label", `Previous ${calendarView}`);
+    byId("next-period").setAttribute("aria-label", `Next ${calendarView}`);
+    for (const button of calendarViews.querySelectorAll("[data-view]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.view === calendarView));
+    }
     const tasksByDate = new Map();
     for (const task of plan?.tasks || []) {
         if (!tasksByDate.has(task.date)) tasksByDate.set(task.date, []);
         tasksByDate.get(task.date).push(task);
     }
+    const examsByDate = new Map();
+    for (const subject of plan?.settings.subjects || []) {
+        if (!examsByDate.has(subject.exam_date)) examsByDate.set(subject.exam_date, []);
+        examsByDate.get(subject.exam_date).push(subject);
+    }
     if (plan?.initial) byId("planner-avatar").textContent = plan.initial;
     renderStats(tasksByDate, week);
-    renderCalendar(week, tasksByDate, today, selectedKey);
-    renderSelectedDay(tasksByDate.get(selectedKey) || []);
+    renderCalendar(monthly ? daysForMonth(selectedDate) : week, tasksByDate, examsByDate, today, selectedKey);
+    renderSelectedDay(tasksByDate.get(selectedKey) || [], examsByDate.get(selectedKey) || []);
     renderCoverage();
     renderUnscheduled();
     updateControls();
@@ -315,8 +391,15 @@ calendar.addEventListener("click", (event) => {
     calendar.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
 });
 
-byId("previous-week").addEventListener("click", () => { selectedDate = addDays(selectedDate, -7); render(); });
-byId("next-week").addEventListener("click", () => { selectedDate = addDays(selectedDate, 7); render(); });
+calendarViews.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-view]");
+    if (!button || button.dataset.view === calendarView) return;
+    calendarView = button.dataset.view;
+    render();
+});
+
+byId("previous-period").addEventListener("click", () => moveCalendar(-1));
+byId("next-period").addEventListener("click", () => moveCalendar(1));
 byId("go-today").addEventListener("click", () => { selectedDate = new Date(); render(); });
 byId("open-settings").addEventListener("click", openSettings);
 byId("close-settings").addEventListener("click", () => dialog.close());
