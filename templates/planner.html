@@ -1,145 +1,170 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Nudge | Planner</title>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&amp;family=Inter+Tight:wght@400;500;600;700;800&amp;family=Material+Symbols+Outlined&amp;display=swap">
     <link rel="stylesheet" href="/assets/vivid/theme.css">
     <link rel="stylesheet" href="/css/planner.css">
     <script src="/js/planner.js" defer></script>
 </head>
 <body class="vivid-body planner-page">
-    <header class="planner-nav planner-wrap">
-        <a class="planner-brand" href="/dashboard.html"><span aria-hidden="true">n.</span> nudge</a>
-        <nav aria-label="Workspace">
+    <header class="navbar-vivid is-scrolled planner-nav">
+        <a class="navbar-vivid-brand" href="/dashboard.html">Nudge</a>
+        <nav class="navbar-vivid-links" aria-label="Workspace">
             <a href="/dashboard.html">Overview</a>
             <a href="/planner.html" aria-current="page">Planner</a>
             <a href="/coach.html">Coach</a>
+            <a href="/progress.html#progress-quiz">Quiz</a>
             <a href="/learn.html">Learn</a>
             <a href="/progress.html">Progress</a>
         </nav>
-        <a class="planner-avatar" href="/profile.html" aria-label="Your profile" id="planner-avatar">N</a>
+        <div class="planner-nav-actions">
+            <button type="button" class="planner-notifications material-symbols-outlined" aria-label="Notifications">notifications</button>
+            <a class="planner-avatar font-display-vivid" href="/profile.html" aria-label="Your profile" id="planner-avatar">N</a>
+        </div>
     </header>
 
-    <main class="planner-wrap">
-        <div class="planner-heading">
-            <div>
-                <h1>Your study plan.</h1>
-                <p>Make time for what matters.</p>
-            </div>
-            <div class="planner-actions">
-                <button type="button" id="open-settings" disabled>Settings</button>
-                <button type="button" class="planner-primary" id="replan" disabled>Replan</button>
-            </div>
+    <main>
+        <div class="schedule-layout" id="schedule-layout">
+            <section class="calendar-workspace" aria-labelledby="calendar-range">
+                <header class="workspace-header">
+                    <div class="workspace-title">
+                        <h1 id="calendar-range" aria-live="polite">Planner</h1>
+                        <div class="toolbar date-controls" role="group" aria-label="Calendar navigation">
+                            <button type="button" id="previous-period" aria-label="Previous week" title="Previous period">‹</button>
+                            <button type="button" id="go-today">Today</button>
+                            <button type="button" id="next-period" aria-label="Next week" title="Next period">›</button>
+                        </div>
+                    </div>
+                    <div class="toolbar workspace-tools" aria-label="Schedule controls">
+                        <div class="view-switch" id="calendar-views" role="group" aria-label="Calendar view">
+                            <button type="button" data-view="day" aria-pressed="false">Day</button>
+                            <button type="button" data-view="week" aria-pressed="true">Week</button>
+                            <button type="button" data-view="month" aria-pressed="false">Month</button>
+                        </div>
+                        <label class="sr-only" for="subject-filter">Filter by subject</label>
+                        <select id="subject-filter"><option value="">All subjects</option></select>
+                        <div class="toolbar-actions">
+                            <button type="button" id="undo" disabled>Undo</button>
+                            <button type="button" id="open-settings" disabled>Settings</button>
+                            <button type="button" id="replan" disabled>Replan</button>
+                            <button type="button" class="primary" id="add-session" disabled>+ Session</button>
+                            <button type="button" id="toggle-agent" aria-controls="planning-agent" aria-expanded="true">Planning Agent</button>
+                        </div>
+                    </div>
+                </header>
+                <div class="notice" id="planner-notice" hidden>
+                    <p class="planner-status" id="planner-status" role="status"></p>
+                    <a id="planner-signin" href="/login.html" hidden>Sign in</a>
+                </div>
+                <div class="calendar-scroll" id="calendar-scroll" tabindex="0" aria-label="Study calendar">
+                    <div id="calendar-grid"></div>
+                </div>
+                <footer class="calendar-footer">
+                    <div id="subject-legend" class="subject-legend" aria-label="Subject colors"></div>
+                    <span id="timezone"></span>
+                </footer>
+            </section>
+
+            <aside class="agent-panel" id="planning-agent" aria-labelledby="agent-title">
+                <header class="agent-header">
+                    <span class="agent-mark" aria-hidden="true">✦</span>
+                    <div><h2 id="agent-title">Planning Agent</h2><p>Study schedule</p></div>
+                    <button type="button" id="close-agent" aria-label="Collapse Planning Agent" title="Collapse panel">×</button>
+                </header>
+                <dl class="agent-context">
+                    <div><dt>Daily capacity</dt><dd id="daily-capacity">—</dd></div>
+                    <div><dt>Scheduled this week</dt><dd id="weekly-minutes">—</dd></div>
+                    <div><dt>Next exam</dt><dd id="exam-caption">—</dd></div>
+                    <div><dt>Revision buffer</dt><dd id="revision-percent">—</dd></div>
+                </dl>
+                <div class="agent-history" id="agent-history" role="log" aria-live="polite">
+                    <div class="agent-message"><p>What would you like to change in your schedule?</p></div>
+                </div>
+                <section class="agent-proposal" id="agent-proposal" aria-labelledby="proposal-title" hidden>
+                    <header><h3 id="proposal-title">Schedule proposal</h3><span id="proposal-scope"></span></header>
+                    <p id="proposal-summary"></p>
+                    <ul id="proposal-changes"></ul>
+                    <div class="toolbar">
+                        <button type="button" id="preview-proposal" aria-pressed="true">Calendar preview</button>
+                        <button type="button" id="reject-proposal">Reject</button>
+                        <button type="button" id="accept-proposal" class="primary">Accept</button>
+                    </div>
+                </section>
+                <div class="agent-input">
+                    <div class="agent-suggestions" id="agent-suggestions" aria-label="Suggested requests"></div>
+                    <form class="agent-composer" id="agent-form">
+                        <label class="sr-only" for="agent-message">Message Planning Agent</label>
+                        <textarea id="agent-message" rows="2" maxlength="1200" placeholder="Ask to adjust your plan…" required disabled></textarea>
+                        <button class="primary" type="submit" aria-label="Send message" title="Send message" disabled>↑</button>
+                    </form>
+                </div>
+            </aside>
         </div>
 
-        <p class="planner-status" id="planner-status" role="status" hidden></p>
-        <a class="planner-signin" id="planner-signin" href="/login.html" hidden>Sign in</a>
-
-        <section class="planner-metrics" aria-label="Plan summary">
-            <article><h2>Daily capacity</h2><strong id="daily-capacity">—</strong><small>Study availability</small></article>
-            <article><h2>This week</h2><strong id="weekly-minutes">—</strong><progress id="weekly-progress" value="0" max="1" aria-label="Weekly time scheduled"></progress><small>Scheduled time</small></article>
-            <article><h2>Next exam</h2><strong id="exam-countdown">—</strong><small id="exam-caption">Add an exam in Settings</small></article>
-            <article><h2>Revision</h2><strong id="revision-percent">—</strong><small>Days reserved before each exam</small></article>
-        </section>
-
-        <section aria-labelledby="schedule-title">
-            <div class="planner-section-heading">
-                <div>
-                    <h2 id="schedule-title">Study schedule</h2>
-                    <p id="calendar-range" aria-live="polite"></p>
-                </div>
-                <div class="planner-actions calendar-actions">
-                    <div class="planner-actions" role="group" aria-label="Calendar navigation">
-                        <button type="button" id="previous-period" aria-label="Previous week">‹</button>
-                        <button type="button" id="go-today">Today</button>
-                        <button type="button" id="next-period" aria-label="Next week">›</button>
-                    </div>
-                    <div class="calendar-views" id="calendar-views" role="group" aria-label="Calendar view">
-                        <button type="button" data-view="week" aria-pressed="true">Week</button>
-                        <button type="button" data-view="month" aria-pressed="false">Month</button>
-                    </div>
-                </div>
-            </div>
-            <div class="schedule-layout">
-                <div class="planner-panel calendar-panel">
-                    <div class="calendar-scroll">
-                        <div class="calendar-grid" id="calendar-grid" role="group" aria-labelledby="calendar-range"></div>
-                    </div>
-                    <div class="subject-legend" id="subject-legend" aria-label="Subject colors"></div>
-                </div>
-                <aside class="planner-panel selected-day" aria-labelledby="selected-date">
-                    <p class="planner-caption">Selected day</p>
-                    <h3 id="selected-date"></h3>
-                    <ul id="selected-exams" aria-label="Exams" hidden></ul>
-                    <p id="selected-minutes"></p>
-                    <progress id="daily-progress" value="0" max="1" aria-label="Daily time scheduled"></progress>
-                    <ul id="selected-tasks"></ul>
-                </aside>
-            </div>
-            <details class="planner-panel unscheduled" id="unscheduled" hidden>
-                <summary id="unscheduled-heading"></summary>
-                <ul id="unscheduled-list"></ul>
-            </details>
-        </section>
-
-        <section class="planner-panel ai-planner" aria-labelledby="ai-planner-title">
-            <header>
-                <span class="ai-mark" aria-hidden="true">✦</span>
-                <div>
-                    <h2 id="ai-planner-title">Plan with Nudge</h2>
-                    <p>Adjust your schedule around your week.</p>
-                </div>
-            </header>
-            <div class="ai-body">
-                <h3>What does your week look like?</h3>
-                <p>Tell Nudge when you’re free, what’s coming up, or which subject you want to prioritize.</p>
-                <div class="ai-examples" aria-label="Example requests">
-                    <button type="button" disabled>Less time tomorrow</button>
-                    <button type="button" disabled>Prioritize DBMS</button>
-                    <button type="button" disabled>Lighter weekend</button>
-                </div>
-                <div class="ai-composer">
-                    <textarea rows="2" aria-label="Schedule adjustment" placeholder="Tell Nudge how you want to study…" disabled></textarea>
-                    <button type="button" class="planner-primary" aria-label="Send schedule adjustment" disabled>↑</button>
-                </div>
-                <p class="ai-availability">AI schedule adjustments are coming later.</p>
-            </div>
-        </section>
-
-        <section class="coverage" aria-labelledby="coverage-title">
-            <div class="planner-section-heading">
-                <h2 id="coverage-title">Syllabus coverage</h2>
-                <p id="coverage-count"></p>
-            </div>
-            <div class="planner-panel" id="coverage-list">
-                <p class="planner-empty">Add subjects and topics in Settings to see your coverage.</p>
-            </div>
-        </section>
+        <details class="planner-details" id="unscheduled" hidden>
+            <summary id="unscheduled-heading"></summary>
+            <ul id="unscheduled-list"></ul>
+        </details>
+        <details class="planner-details">
+            <summary>Syllabus coverage <span id="coverage-count"></span></summary>
+            <div id="coverage-list"></div>
+        </details>
     </main>
 
     <dialog id="settings-dialog" class="planner-dialog" aria-labelledby="settings-title">
         <form id="settings-form">
             <header>
-                <div><h2 id="settings-title">Plan settings</h2><p>Study blocks are scheduled up to the day before each exam.</p></div>
+                <h2 id="settings-title">Planner settings</h2>
                 <button type="button" aria-label="Close settings" id="close-settings">×</button>
             </header>
-            <div class="settings-values">
+            <div class="field-grid">
                 <label>Daily study minutes <input name="daily_minutes" type="number" min="15" max="720" required></label>
                 <label>Revision buffer (%) <input name="revision_percent" type="number" min="0" max="80" required></label>
+                <label>Preferred study start <input name="preferred_start" type="time" max="23:45"></label>
             </div>
+            <div id="active-constraints" hidden></div>
             <div id="settings-subjects"></div>
             <button type="button" id="add-subject">+ Add subject</button>
             <p class="planner-status" id="settings-status" role="alert" hidden></p>
-            <footer><button type="submit" class="planner-primary">Save and plan</button></footer>
+            <footer><button type="submit" class="primary">Save and plan</button></footer>
+        </form>
+    </dialog>
+
+    <dialog id="session-dialog" class="planner-dialog" aria-labelledby="session-title">
+        <form id="session-form">
+            <header>
+                <h2 id="session-title">Add session</h2>
+                <button type="button" id="close-session" aria-label="Close session">×</button>
+            </header>
+            <div class="field-grid">
+                <label>Session type <select name="kind"><option>Study</option><option>Revision</option><option>Practice</option><option>Unavailable</option></select></label>
+                <label id="session-subject-label">Subject <select name="subject_id"></select></label>
+            </div>
+            <label><span id="topic-label">Topic</span><input name="topic" maxlength="120" list="topic-options" required></label>
+            <datalist id="topic-options"></datalist>
+            <div class="field-grid times">
+                <label>Date <input name="date" type="date" required></label>
+                <label>Start <input name="start" type="text" placeholder="22:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" required></label>
+                <label>End <input name="end" type="text" placeholder="23:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]|24:00" required></label>
+            </div>
+            <label class="check-field" id="session-completed"><input name="completed" type="checkbox"> Mark completed</label>
+            <label class="check-field" id="session-weekly" hidden><input name="weekly" type="checkbox"> Repeat weekly</label>
+            <p class="planner-status" id="session-status" role="alert" hidden></p>
+            <footer>
+                <button type="button" id="delete-session" class="danger" hidden>Delete</button>
+                <button type="button" id="duplicate-session" hidden>Duplicate</button>
+                <button type="submit" class="primary">Save session</button>
+            </footer>
         </form>
     </dialog>
 
     <template id="subject-form-template">
         <fieldset class="subject-form">
             <legend>Subject</legend>
-            <div class="subject-fields">
+            <div class="field-grid subject-fields">
                 <label>Subject name <input name="name" maxlength="80" required></label>
                 <label>Code <input name="code" maxlength="12" placeholder="DBMS" required></label>
                 <label>Exam date <input name="exam_date" type="date" required></label>

@@ -1,447 +1,819 @@
-"use strict";
+﻿"use strict";
 
-const byId = (id) => document.getElementById(id);
-const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const monthFormat = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
-const shortWeekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
-const narrowWeekday = new Intl.DateTimeFormat(undefined, { weekday: "narrow" });
-const fullDay = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
-const subjectColors = ["#7db6ff", "#ad9df4", "#71c8e8", "#a8cbff", "#a6b8f6", "#7cd2ca"];
-const STUDY_MINUTES = 60;
-const dialog = byId("settings-dialog");
-const settingsForm = byId("settings-form");
-const subjectForms = byId("settings-subjects");
-const calendar = byId("calendar-grid");
-const calendarViews = byId("calendar-views");
-let calendarView = "week";
-let selectedDate = new Date();
-let plan = null;
+const $ = (id) => document.getElementById(id);
+const calendar = $("calendar-grid");
+const scroll = $("calendar-scroll");
+const editor = $("session-dialog");
+const form = $("session-form");
+const settings = $("settings-form");
+const agent = $("agent-form");
+const mobile = matchMedia("(max-width: 700px)");
+const colors = ["#83b5f0", "#b1a0df", "#83c6ac", "#d0a079", "#c28fac", "#79bbca", "#bdbc7c"];
+const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const fullDate = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
+const monthDate = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+let selected = new Date();
+let view = mobile.matches ? "day" : "week";
+let plan;
 let busy = false;
+let editing;
+let proposal;
+let preview = true;
+let panel = !mobile.matches;
+let drag;
+let suppressClick = 0;
+let history = [];
+let historyKey;
 
-function addDays(day, amount) {
-    const next = new Date(day);
-    next.setDate(next.getDate() + amount);
-    return next;
+function el(tag, text, className) {
+    const item = document.createElement(tag);
+    if (text !== undefined) item.textContent = text;
+    if (className) item.className = className;
+    return item;
 }
 
-function dateKey(day) {
+function key(day) {
     return [day.getFullYear(), day.getMonth() + 1, day.getDate()]
         .map((part) => String(part).padStart(2, "0")).join("-");
 }
 
-function parseDate(value) {
-    const [year, month, day] = value.split("-").map(Number);
+function parse(date) {
+    const [year, month, day] = date.split("-").map(Number);
     return new Date(year, month - 1, day, 12);
 }
 
-function mondayFor(day) {
-    return addDays(day, -((day.getDay() + 6) % 7));
+function shift(day, count) {
+    const next = new Date(day);
+    next.setDate(day.getDate() + count);
+    return next;
 }
 
-function daysForMonth(day) {
-    const first = new Date(day.getFullYear(), day.getMonth(), 1, 12);
-    const last = new Date(day.getFullYear(), day.getMonth() + 1, 0, 12);
-    const start = mondayFor(first);
-    const length = Math.ceil((last.getDate() + (first.getDay() + 6) % 7) / 7) * 7;
-    return Array.from({ length }, (_, offset) => addDays(start, offset));
+function week(day) {
+    const monday = shift(day, -(day.getDay() + 6) % 7);
+    return Array.from({ length: 7 }, (_, index) => shift(monday, index));
 }
 
-function moveCalendar(direction) {
-    if (calendarView === "month") {
-        const target = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + direction, 1, 12);
-        const last = new Date(target.getFullYear(), target.getMonth() + 1, 0, 12);
-        target.setDate(Math.min(selectedDate.getDate(), last.getDate()));
-        selectedDate = target;
-    } else {
-        selectedDate = addDays(selectedDate, direction * 7);
-    }
-    render();
+function minute() {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
 }
 
-function duration(minutes) {
-    const hours = Math.floor(minutes / 60);
-    const remainder = minutes % 60;
-    return hours ? `${hours}h${remainder ? ` ${remainder}m` : ""}` : `${remainder}m`;
+function clock(value) {
+    return [Math.floor(value / 60), value % 60].map((part) => String(part).padStart(2, "0")).join(":");
 }
 
-function element(tag, text, className) {
-    const node = document.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    if (className) node.className = className;
-    return node;
+function time(value) {
+    const [hour, minutes] = value.split(":").map(Number);
+    return hour * 60 + minutes;
 }
 
-function colorSubject(node, id) {
+function duration(value) {
+    const hours = Math.floor(value / 60);
+    const rest = value % 60;
+    return hours ? `${hours}h${rest ? ` ${rest}m` : ""}` : `${rest}m`;
+}
+
+function total(tasks) {
+    return tasks.reduce((sum, task) => sum + (task.kind === "Unavailable" ? 0 : task.minutes), 0);
+}
+
+function position(item, start, minutes) {
+    item.style.top = `${start / 14.4}%`;
+    if (minutes !== undefined) item.style.height = `${minutes / 14.4}%`;
+}
+
+function color(item, id) {
     const index = plan?.settings.subjects.findIndex((subject) => subject.id === id) ?? -1;
-    const color = subjectColors[index % subjectColors.length] ?? subjectColors[0];
-    node.style.setProperty("--subject-color", color);
+    item.style.setProperty("--subject", colors[Math.max(0, index) % colors.length]);
 }
 
-function progress(id, value, max) {
-    const meter = byId(id);
-    meter.max = Math.max(max, 1);
-    meter.value = Math.min(value, meter.max);
+function occurs(task, day) {
+    return task.date === day || (task.weekly && day > task.date &&
+        parse(day).getDay() === parse(task.date).getDay());
 }
 
-function status(message, error = false, target = "planner-status") {
-    const node = byId(target);
-    node.textContent = message;
-    node.hidden = !message;
-    node.toggleAttribute("data-error", error);
+function differs(old, next) {
+    return !old || !next || ["date", "start", "minutes", "topic", "kind", "subject_id"]
+        .some((name) => old[name] !== next[name]);
 }
 
-function updateControls() {
-    byId("open-settings").disabled = busy || !plan;
-    byId("replan").disabled = busy || !plan?.settings.subjects.length;
-    settingsForm.querySelector('button[type="submit"]').disabled = busy;
-    document.querySelectorAll(".task-toggle").forEach((button) => { button.disabled = busy; });
+function placement(task) {
+    return `${shortDate.format(parse(task.date))}, ${clock(task.start)}–${clock(task.start + task.minutes)}`;
 }
 
-async function callPlanner(path = "", method = "GET", data = {}) {
+function visible(tasks, day) {
+    const filter = $("subject-filter").value;
+    return tasks.filter((task) => occurs(task, day) &&
+        (!filter || task.kind === "Unavailable" || task.subject_id === filter));
+}
+
+function session(task, day, changed, removed) {
+    const today = key(new Date());
+    const missed = !task.completed && task.kind !== "Unavailable" &&
+        (day < today || (day === today && task.start + task.minutes <= minute()));
+    const state = task.kind === "Unavailable" ? (task.weekly ? "Weekly" : "")
+        : task.completed ? "Completed" : missed ? "Missed" : "Upcoming";
+    const item = el("button", undefined, "session");
+    item.type = "button";
+    Object.assign(item.dataset, { task: task.id, kind: task.kind, occurrence: day });
+    item.toggleAttribute("data-short", task.minutes < 27);
+    item.toggleAttribute("data-completed", task.completed);
+    item.toggleAttribute("data-missed", missed);
+    item.toggleAttribute("data-preview", changed);
+    item.toggleAttribute("data-removed", Boolean(removed));
+    item.setAttribute("aria-pressed", String(editing?.id === task.id));
+    const name = [task.code, task.topic].filter(Boolean).join(" · ");
+    item.title = [name, placement({ ...task, date: day }), task.kind, state,
+        removed ? "Current placement" : ""].filter(Boolean).join(" · ");
+    item.setAttribute("aria-label", item.title);
+    position(item, task.start, task.minutes);
+    if (task.kind !== "Unavailable") color(item, task.subject_id);
+    if (task.minutes >= 27 && task.code) item.append(el("span", task.code, "session-subject"));
+    item.append(el("strong", task.minutes < 27 ? name : task.topic));
+    if (task.minutes >= 27) item.append(el("span", `${clock(task.start)}–${clock(task.start + task.minutes)}`, "session-caption"));
+    if (task.minutes >= 45) item.append(el("span", [task.kind, state].filter(Boolean).join(" · "), "session-caption"));
+    if (!changed && !task.completed) item.append(el("span", undefined, "resize-grip"));
+    return item;
+}
+
+function nowLine() {
+    calendar.querySelectorAll(".now-line").forEach((item) => item.remove());
+    const lane = calendar.querySelector('.time-lane[data-day="' + key(new Date()) + '"]');
+    if (!lane) return;
+    const line = el("div", undefined, "now-line");
+    line.setAttribute("aria-hidden", "true");
+    position(line, minute());
+    lane.append(line);
+    const tick = line.cloneNode();
+    tick.append(el("span", clock(minute()), "now-label"));
+    calendar.querySelector(".time-axis").append(tick);
+}
+
+function dateHeader(day, tasks, month = false) {
+    const date = key(day);
+    const heading = el("button", undefined, month ? "month-day" : "day-heading");
+    heading.type = "button";
+    heading.dataset.dayLink = date;
+    if (date === key(new Date())) heading.setAttribute("aria-current", "date");
+    if (month) heading.toggleAttribute("data-outside", day.getMonth() !== selected.getMonth());
+    const minutes = duration(total(tasks.filter((task) => task.date === date)));
+    heading.setAttribute("aria-label", `${fullDate.format(day)}, ${minutes} scheduled`);
+    if (!month) heading.append(el("small", weekday.format(day)));
+    heading.append(el("strong", day.getDate()), el(month ? "small" : "span", minutes));
+    const exams = plan?.settings.subjects.filter((subject) => subject.exam_date === date) || [];
+    if (exams.length) heading.append(el("small", `${exams.map((exam) => exam.code).join(", ")} exam`, "exam-label"));
+    return heading;
+}
+
+function timeGrid(days, current, tasks, show) {
+    const head = el("div", undefined, "time-header");
+    const body = el("div", undefined, "time-body");
+    const axis = el("div", undefined, "time-axis");
+    const old = new Map(current.map((task) => [task.id, task]));
+    const next = new Map(tasks.map((task) => [task.id, task]));
+    head.append(el("div", "Time", "header-corner"));
+    for (let hour = 0; hour < 24; hour += 1) {
+        const tick = el("span", clock(hour * 60), "hour-label");
+        position(tick, hour * 60);
+        axis.append(tick);
+    }
+    body.append(axis);
+    for (const day of days) {
+        const date = key(day);
+        const heading = dateHeader(day, tasks);
+        heading.toggleAttribute("data-proposed-day", show && proposal.focus_date === date);
+        head.append(heading);
+        const lane = el("div", undefined, "time-lane");
+        lane.dataset.day = date;
+        lane.toggleAttribute("data-today", date === key(new Date()));
+        const constraints = show ? proposal.constraints : plan?.constraints;
+        const free = constraints?.daily_limits?.[date] === 0 ||
+            constraints?.free_weekdays?.includes((day.getDay() + 6) % 7);
+        lane.classList.toggle("day-unavailable", Boolean(free));
+        if (show) {
+            for (const task of visible(current, date)) {
+                const changed = next.get(task.id);
+                if (!changed || changed.date !== task.date || changed.start !== task.start) {
+                    lane.append(session(task, date, true, true));
+                }
+            }
+        }
+        for (const task of visible(tasks, date)) lane.append(session(task, date, show && differs(old.get(task.id), task)));
+        body.append(lane);
+    }
+    calendar.replaceChildren(head, body);
+    nowLine();
+}
+
+function renderCalendar() {
+    const filter = $("subject-filter");
+    const active = filter.value;
+    const subjects = plan?.settings.subjects || [];
+    filter.replaceChildren(new Option("All subjects", ""), ...subjects.map((subject) => new Option(subject.code, subject.id)));
+    if (subjects.some((subject) => subject.id === active)) filter.value = active;
+    const days = week(selected);
+    $("calendar-range").textContent = view === "month" ? monthDate.format(selected) : view === "day"
+        ? fullDate.format(selected) : `${shortDate.format(days[0])} – ${shortDate.format(days[6])}, ${days[6].getFullYear()}`;
+    $("previous-period").setAttribute("aria-label", `Previous ${view}`);
+    $("next-period").setAttribute("aria-label", `Next ${view}`);
+    $("calendar-views").querySelectorAll("button").forEach((button) =>
+        button.setAttribute("aria-pressed", String(button.dataset.view === view)));
+    calendar.dataset.view = view;
+    const current = plan?.tasks || [];
+    const show = Boolean(proposal && preview);
+    const tasks = show ? proposal.tasks : current;
+    if (view === "month") {
+        const first = new Date(selected.getFullYear(), selected.getMonth(), 1);
+        const last = new Date(selected.getFullYear(), selected.getMonth() + 1, 0);
+        const start = week(first)[0];
+        const count = Math.ceil((last.getDate() + (first.getDay() + 6) % 7) / 7) * 7;
+        const grid = el("div", undefined, "month-grid");
+        for (const day of week(first)) grid.append(el("div", weekday.format(day), "month-label"));
+        for (let index = 0; index < count; index += 1) grid.append(dateHeader(shift(start, index), tasks, true));
+        calendar.replaceChildren(grid);
+    } else {
+        timeGrid(view === "day" ? [selected] : days, current, tasks, show);
+    }
+    $("subject-legend").replaceChildren(...subjects.map((subject) => {
+        const dot = el("span", subject.code, "subject-dot");
+        dot.title = subject.name;
+        color(dot, subject.id);
+        return dot;
+    }));
+}
+
+function focusTime(at) {
+    const day = key(selected);
+    const task = (preview && proposal ? proposal.tasks : plan?.tasks || [])
+        .find((item) => item.date === day && item.kind !== "Unavailable" && !item.completed);
+    const time = at ?? plan?.settings.preferred_start ??
+        (day === key(new Date()) ? minute() : task?.start ?? minute());
+    const height = calendar.querySelector(".time-body")?.offsetHeight || 0;
+    scroll.scrollTop = Math.max(0, time / 1440 * height - 85);
+}
+
+function notice(message, error = false, target = "planner-status") {
+    const item = $(target);
+    item.textContent = message;
+    item.toggleAttribute("data-error", error);
+    if (target === "planner-status") $("planner-notice").hidden = !message && $("planner-signin").hidden;
+    else item.hidden = !message;
+}
+
+function controls() {
+    const disabled = busy || !plan;
+    for (const id of ["open-settings", "add-session", "agent-message", "delete-session",
+        "duplicate-session", "accept-proposal", "reject-proposal"]) $(id).disabled = disabled;
+    $("replan").disabled = disabled || !plan.settings.subjects.length;
+    $("undo").disabled = disabled || !plan.can_undo;
+    for (const target of [form, settings, agent]) target.querySelector('button[type="submit"]').disabled = disabled;
+    $("agent-suggestions").querySelectorAll("button").forEach((button) => { button.disabled = disabled; });
+}
+
+async function request(path = "", method = "GET", data = {}) {
     const token = localStorage.getItem("nudge_session_token");
     if (!token) {
-        byId("planner-signin").hidden = false;
+        $("planner-signin").hidden = false;
         throw new Error("Sign in to create and save your study plan.");
     }
     const options = { method, headers: { Authorization: `Bearer ${token}` } };
     if (method !== "GET") {
         options.headers["Content-Type"] = "application/json";
-        options.body = JSON.stringify({ version: plan.version, today: dateKey(new Date()), ...data });
+        options.body = JSON.stringify({ version: plan.version, today: key(new Date()), minute: minute(), ...data });
     }
     const response = await fetch(`/api/planner${path}`, options);
-    if (response.status === 401) {
-        byId("planner-signin").hidden = false;
-        throw new Error("Your session has expired. Sign in to continue.");
+    if (response.status === 401) $("planner-signin").hidden = false;
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const error = new Error(body.message || "Could not reach your study plan. Try again.");
+        error.code = response.status;
+        throw error;
     }
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.message || "Could not load your study plan.");
     return body;
 }
 
-function renderStats(tasksByDate, week) {
-    if (!plan) return;
-    const today = dateKey(new Date());
-    const { daily_minutes: daily, revision_percent: revision, subjects } = plan.settings;
-    const nextExam = subjects.filter((subject) => subject.exam_date >= today)
-        .sort((a, b) => a.exam_date.localeCompare(b.exam_date))[0];
-    const weekly = week.flatMap((date) => tasksByDate.get(dateKey(date)) || [])
-        .reduce((sum, task) => sum + task.minutes, 0);
-    byId("daily-capacity").textContent = duration(daily);
-    byId("weekly-minutes").textContent = duration(weekly);
-    progress("weekly-progress", weekly, daily * week.length);
-    byId("revision-percent").textContent = `${revision}%`;
-    byId("exam-countdown").textContent = "—";
-    byId("exam-caption").textContent = subjects.length ? "No upcoming exams" : "Add an exam in Settings";
-    if (nextExam) {
-        const days = Math.round((parseDate(nextExam.exam_date) - parseDate(today)) / 86_400_000);
-        byId("exam-countdown").textContent = days ? `${days} ${days === 1 ? "day" : "days"}` : "Today";
-        byId("exam-caption").textContent = `${nextExam.code} · ${dateFormat.format(parseDate(nextExam.exam_date))}`;
+async function refreshConflict(error) {
+    if (error.code !== 409) return;
+    try {
+        plan = await request();
+        proposal = null;
+        render();
+    } catch {
+        // Keep the last loaded plan if refreshing fails.
     }
 }
 
-function renderCalendar(days, tasksByDate, examsByDate, today, selectedKey) {
-    const monthly = calendarView === "month";
-    const headers = monthly ? days.slice(0, 7).map((day) => {
-        const label = element("div", undefined, "calendar-column");
-        label.setAttribute("aria-hidden", "true");
-        label.append(element("span", shortWeekday.format(day)), element("span", narrowWeekday.format(day)));
-        return label;
-    }) : [];
-    const buttons = days.map((day) => {
-        const key = dateKey(day);
-        const tasks = tasksByDate.get(key) || [];
-        const exams = examsByDate.get(key) || [];
-        const button = element("button", undefined, "calendar-day");
-        button.type = "button";
-        button.dataset.date = key;
-        const examLabels = exams.map((exam) => `${exam.name} exam`);
-        const taskLabel = `${tasks.length} study ${tasks.length === 1 ? "block" : "blocks"}`;
-        button.setAttribute("aria-label", [fullDay.format(day), ...examLabels, taskLabel].join(", "));
-        button.setAttribute("aria-pressed", String(key === selectedKey));
-        button.toggleAttribute("data-exam", exams.length > 0);
-        button.toggleAttribute("data-outside-month", monthly && day.getMonth() !== selectedDate.getMonth());
-        if (key === today) button.setAttribute("aria-current", "date");
-        if (!monthly) button.append(element("span", shortWeekday.format(day), "calendar-weekday"));
-        button.append(element("strong", day.getDate(), "calendar-date"));
-        const eventLimit = monthly ? 2 : 4;
-        for (const exam of exams.slice(0, eventLimit)) {
-            const badge = element("span", undefined, "calendar-exam");
-            badge.append(element("strong", exam.code), element("span", "Exam"));
-            badge.title = `${exam.name} exam`;
-            button.append(badge);
-        }
-        for (const task of tasks.slice(0, Math.max(0, eventLimit - exams.length))) {
-            const card = element("span", undefined, "calendar-task");
-            colorSubject(card, task.subject_id);
-            card.toggleAttribute("data-completed", task.completed);
-            card.append(element("strong", task.code), element("span", task.topic));
-            if (monthly) {
-                card.title = `${task.code} · ${task.topic}`;
-            } else {
-                card.append(element("small", `${task.completed ? "✓ " : ""}${duration(task.minutes)}`));
-            }
-            button.append(card);
-        }
-        const hiddenEvents = exams.length + tasks.length - eventLimit;
-        if (hiddenEvents > 0) {
-            const more = element("span", undefined, "calendar-more");
-            more.append(`+${hiddenEvents}`, element("span", " more"));
-            button.append(more);
-        }
-        return button;
-    });
-    calendar.dataset.view = calendarView;
-    calendar.replaceChildren(...headers, ...buttons);
-    const legend = (plan?.settings.subjects || []).map((subject) => {
-        const item = element("span", subject.code, "subject-dot");
-        colorSubject(item, subject.id);
-        return item;
-    });
-    if (examsByDate.size) legend.push(element("span", "Exam", "subject-dot exam-dot"));
-    byId("subject-legend").replaceChildren(...legend);
-}
-
-function renderSelectedDay(tasks, exams) {
-    const daily = plan?.settings.daily_minutes;
-    const scheduled = tasks.reduce((sum, task) => sum + task.minutes, 0);
-    byId("selected-date").textContent = fullDay.format(selectedDate);
-    const examList = byId("selected-exams");
-    examList.hidden = !exams.length;
-    examList.replaceChildren(...exams.map((exam) => {
-        const row = element("li", undefined, "calendar-exam");
-        row.append(element("strong", exam.code), element("span", `${exam.name} exam`));
-        return row;
-    }));
-    byId("selected-minutes").textContent = daily ? `${duration(scheduled)} / ${duration(daily)}` : "";
-    progress("daily-progress", scheduled, daily || 1);
-    const rows = tasks.map((task) => {
-        const row = element("li", undefined, "selected-task");
-        row.toggleAttribute("data-completed", task.completed);
-        const label = element("div");
-        const title = element("strong", task.topic, "subject-dot");
-        colorSubject(title, task.subject_id);
-        label.append(title, element("small", `${task.code} · ${duration(task.minutes)} · ${task.kind}`));
-        const button = element("button", task.completed ? "✓" : "○", "task-toggle");
-        button.type = "button";
-        button.dataset.task = task.id;
-        button.setAttribute("aria-pressed", String(task.completed));
-        button.setAttribute("aria-label", `Mark ${task.topic} as ${task.completed ? "incomplete" : "complete"}`);
-        row.append(label, button);
-        return row;
-    });
-    byId("selected-tasks").replaceChildren(...(rows.length ? rows : [
-        element("li", "No study blocks scheduled.", "planner-empty"),
-    ]));
+async function save(path, method, data, message, target = "planner-status") {
+    if (busy || !plan) return false;
+    busy = true;
+    controls();
+    notice("", false, target);
+    try {
+        plan = await request(path, method, data);
+        proposal = null;
+        render();
+        notice(message);
+        return true;
+    } catch (error) {
+        await refreshConflict(error);
+        notice(error.message, true, target);
+        return false;
+    } finally {
+        busy = false;
+        controls();
+    }
 }
 
 function renderCoverage() {
     const subjects = plan?.settings.subjects || [];
-    const container = byId("coverage-list");
-    byId("coverage-count").textContent = `${subjects.length} ${subjects.length === 1 ? "subject" : "subjects"}`;
-    if (!subjects.length) {
-        container.replaceChildren(element("p", "Add subjects and topics in Settings to see your coverage.", "planner-empty"));
-        return;
-    }
-    const openSubjects = new Set(Array.from(container.querySelectorAll("details[open]"), (node) => node.dataset.subject));
-    const studyByTopic = new Map();
-    for (const task of plan.tasks) {
-        if (task.kind !== "Study") continue;
-        const key = `${task.subject_id}:${task.topic.toLowerCase()}`;
-        const topic = studyByTopic.get(key) || { scheduled: 0, completed: 0 };
-        if (task.completed) topic.completed += task.minutes;
-        else topic.scheduled += task.minutes;
-        studyByTopic.set(key, topic);
-    }
+    const container = $("coverage-list");
+    const open = new Set(Array.from(container.querySelectorAll("details[open]"), (item) => item.dataset.subject));
+    $("coverage-count").textContent = `${subjects.length} ${subjects.length === 1 ? "subject" : "subjects"}`;
     const rows = subjects.map((subject) => {
-        const details = element("details");
+        const details = el("details");
         details.dataset.subject = subject.id;
-        details.open = openSubjects.has(subject.id);
-        const summary = element("summary");
-        const title = element("strong", subject.name, "subject-dot");
-        colorSubject(title, subject.id);
-        const topics = subject.topics.map((name) => ({
-            name, ...studyByTopic.get(`${subject.id}:${name.toLowerCase()}`),
-        }));
-        const complete = topics.filter((topic) => topic.completed >= STUDY_MINUTES).length;
-        const percent = Math.round(complete / topics.length * 100);
-        const bar = element("progress");
-        bar.max = 100;
-        bar.value = percent;
-        bar.setAttribute("aria-label", `${subject.name} topic completion`);
-        summary.append(title, element("small", `${percent}%`), bar);
-        const list = element("ul", undefined, "coverage-topics");
-        for (const topic of topics) {
-            const item = element("li");
-            let label = "Unscheduled";
-            if (topic.completed >= STUDY_MINUTES) label = "Complete";
-            else if (topic.completed) label = `${duration(topic.completed)} completed`;
-            else if (topic.scheduled) label = `${duration(topic.scheduled)} scheduled`;
-            item.append(element("span", topic.name), element("small", label));
-            list.append(item);
+        details.open = open.has(subject.id);
+        const summary = el("summary", subject.name);
+        const list = el("ul", undefined, "coverage-topics");
+        let complete = 0;
+        for (const name of subject.topics) {
+            const matching = plan.tasks.filter((task) => task.subject_id === subject.id &&
+                task.kind === "Study" && task.topic.toLowerCase() === name.toLowerCase());
+            const done = total(matching.filter((task) => task.completed));
+            const scheduled = total(matching);
+            if (done >= 60) complete += 1;
+            const li = el("li", name);
+            li.append(el("small", done >= 60 ? "Complete" : done ? `${duration(done)} completed`
+                : scheduled ? `${duration(scheduled)} scheduled` : "Unscheduled"));
+            list.append(li);
         }
+        const progress = el("progress");
+        progress.max = subject.topics.length;
+        progress.value = complete;
+        progress.setAttribute("aria-label", `${subject.name} topic completion`);
+        summary.append(progress, el("span", `${Math.round(complete / progress.max * 100)}%`));
         details.append(summary, list);
         return details;
     });
-    container.replaceChildren(...rows);
+    container.replaceChildren(...(rows.length ? rows : [el("p", "Add subjects in Settings to see syllabus coverage.")]));
+    const unscheduled = plan?.unscheduled || [];
+    $("unscheduled").hidden = !unscheduled.length;
+    $("unscheduled-heading").textContent = `${unscheduled.length} items need more study time`;
+    $("unscheduled-list").replaceChildren(...unscheduled.map((item) =>
+        el("li", `${item.code} · ${item.topic} · ${duration(item.minutes)} ${item.kind.toLowerCase()}`)));
 }
 
-function renderUnscheduled() {
-    const unscheduled = plan?.unscheduled || [];
-    byId("unscheduled").hidden = !unscheduled.length;
-    byId("unscheduled-heading").textContent = `${unscheduled.length} topics need more time`;
-    byId("unscheduled-list").replaceChildren(...unscheduled.map((item) =>
-        element("li", `${item.code} · ${item.topic} · ${duration(item.minutes)} ${item.kind.toLowerCase()}`)
-    ));
+function context() {
+    const today = key(new Date());
+    const dates = new Set(week(new Date()).map(key));
+    const exam = (plan?.settings.subjects || []).filter((subject) => subject.exam_date >= today)
+        .sort((a, b) => a.exam_date.localeCompare(b.exam_date))[0];
+    $("daily-capacity").textContent = plan ? duration(plan.settings.daily_minutes) : "—";
+    $("weekly-minutes").textContent = plan ? duration(total(plan.tasks.filter((task) => dates.has(task.date)))) : "—";
+    $("revision-percent").textContent = plan ? `${plan.settings.revision_percent}%` : "—";
+    $("exam-caption").textContent = exam ? `${exam.code} · ${shortDate.format(parse(exam.exam_date))}` : "—";
+    const suggestions = ["I only have one hour tomorrow", "Keep Sunday free",
+        exam ? `Prioritize ${exam.code} before my exam` : "I prefer studying after 10 PM"];
+    $("agent-suggestions").replaceChildren(...suggestions.map((text) => {
+        const button = el("button", text);
+        button.type = "button";
+        button.addEventListener("click", () => {
+            $("agent-message").value = text;
+            $("agent-message").focus();
+        });
+        return button;
+    }));
+}
+
+function changes() {
+    const before = new Map(plan.tasks.map((task) => [task.id, task]));
+    const after = new Map(proposal.tasks.map((task) => [task.id, task]));
+    return [...new Set([...before.keys(), ...after.keys()])].map((id) => [before.get(id), after.get(id)])
+        .filter(([old, next]) => differs(old, next));
+}
+
+function showProposal(target) {
+    preview = true;
+    const [old, next] = changes()[0] || [];
+    const task = target || next || old;
+    if (target) selected = parse(target.date);
+    else if (proposal.focus_date) selected = parse(proposal.focus_date);
+    else if (task) selected = parse(task.date);
+    if (view === "month") view = mobile.matches ? "day" : "week";
+    $("subject-filter").value = "";
+    renderCalendar();
+    $("preview-proposal").setAttribute("aria-pressed", "true");
+    focusTime(task?.date === key(selected) ? task.start : undefined);
+}
+
+function renderAgent() {
+    $("planning-agent").hidden = !panel;
+    $("schedule-layout").classList.toggle("agent-closed", !panel);
+    $("toggle-agent").setAttribute("aria-expanded", String(panel));
+    context();
+    $("agent-proposal").hidden = !proposal;
+    if (!proposal) return;
+    $("proposal-scope").textContent = proposal.scope;
+    $("proposal-summary").textContent = proposal.message;
+    $("preview-proposal").setAttribute("aria-pressed", String(preview));
+    $("proposal-changes").replaceChildren(...changes().map(([old, next]) => {
+        const info = old && next ? `${placement(old)} → ${placement(next)}`
+            : next ? `Added ${placement(next)}` : `Removed ${placement(old)}`;
+        const item = el("li");
+        const button = el("button", `${(next || old).topic} · ${info}`, "proposal-jump");
+        button.type = "button";
+        button.addEventListener("click", () => {
+            showProposal(next || old);
+            if (mobile.matches) toggleAgent(false);
+        });
+        item.append(button);
+        return item;
+    }));
 }
 
 function render() {
-    const today = dateKey(new Date());
-    const selectedKey = dateKey(selectedDate);
-    const monday = mondayFor(selectedDate);
-    const week = Array.from({ length: 7 }, (_, offset) => addDays(monday, offset));
-    const monthly = calendarView === "month";
-    const rangeLabel = monthly ? monthFormat.format(selectedDate)
-        : `${dateFormat.format(monday)} – ${dateFormat.format(week[6])}, ${week[6].getFullYear()}`;
-    const range = byId("calendar-range");
-    if (range.textContent !== rangeLabel) range.textContent = rangeLabel;
-    byId("previous-period").setAttribute("aria-label", `Previous ${calendarView}`);
-    byId("next-period").setAttribute("aria-label", `Next ${calendarView}`);
-    for (const button of calendarViews.querySelectorAll("[data-view]")) {
-        button.setAttribute("aria-pressed", String(button.dataset.view === calendarView));
-    }
-    const tasksByDate = new Map();
-    for (const task of plan?.tasks || []) {
-        if (!tasksByDate.has(task.date)) tasksByDate.set(task.date, []);
-        tasksByDate.get(task.date).push(task);
-    }
-    const examsByDate = new Map();
-    for (const subject of plan?.settings.subjects || []) {
-        if (!examsByDate.has(subject.exam_date)) examsByDate.set(subject.exam_date, []);
-        examsByDate.get(subject.exam_date).push(subject);
-    }
-    if (plan?.initial) byId("planner-avatar").textContent = plan.initial;
-    renderStats(tasksByDate, week);
-    renderCalendar(monthly ? daysForMonth(selectedDate) : week, tasksByDate, examsByDate, today, selectedKey);
-    renderSelectedDay(tasksByDate.get(selectedKey) || [], examsByDate.get(selectedKey) || []);
+    if (plan?.initial) $("planner-avatar").textContent = plan.initial;
+    renderCalendar();
     renderCoverage();
-    renderUnscheduled();
-    updateControls();
+    renderAgent();
+    controls();
+}
+
+function sessionFields() {
+    const fields = form.elements;
+    const blocked = fields.kind.value === "Unavailable";
+    $("session-subject-label").hidden = blocked;
+    $("session-weekly").hidden = !blocked;
+    $("session-completed").hidden = blocked;
+    fields.subject_id.required = !blocked;
+    $("topic-label").textContent = blocked ? "Activity" : "Topic";
+    const topics = blocked ? ["Sleep", "Break", "College", "Personal commitment", "Other"]
+        : plan.settings.subjects.find((subject) => subject.id === fields.subject_id.value)?.topics || [];
+    $("topic-options").replaceChildren(...topics.map((topic) => new Option(topic)));
+}
+
+function openSession(task, date, start, duplicate = false) {
+    if (!plan || busy) return;
+    editing = duplicate ? null : task;
+    const fields = form.elements;
+    fields.subject_id.replaceChildren(...plan.settings.subjects.map((subject) => new Option(subject.name, subject.id)));
+    fields.kind.value = task?.kind || (plan.settings.subjects.length ? "Study" : "Unavailable");
+    if (task?.subject_id) {
+        fields.subject_id.value = task.subject_id;
+        if (!fields.subject_id.value && !duplicate) fields.subject_id.append(new Option(task.code, task.subject_id, true, true));
+    }
+    fields.topic.value = task?.topic || "";
+    fields.date.value = date;
+    fields.start.value = clock(start);
+    fields.end.value = clock(Math.min(1440, start + (task?.minutes || 60)));
+    fields.completed.checked = Boolean(task?.completed && !duplicate);
+    fields.weekly.checked = Boolean(task?.weekly);
+    $("session-title").textContent = duplicate ? "Duplicate session" : task ? "Edit session" : "Add session";
+    $("delete-session").hidden = !editing;
+    $("duplicate-session").hidden = !editing;
+    notice("", false, "session-status");
+    sessionFields();
+    if (!editor.open) editor.showModal();
+    if (editing) calendar.querySelectorAll('[data-task="' + editing.id + '"]').forEach((item) =>
+        item.setAttribute("aria-pressed", "true"));
+    if (duplicate) fields.date.focus();
 }
 
 function appendSubject(subject = {}) {
-    const group = byId("subject-form-template").content.firstElementChild.cloneNode(true);
+    const group = $("subject-form-template").content.firstElementChild.cloneNode(true);
     group.dataset.subject = subject.id || "";
     for (const name of ["name", "code", "exam_date", "topics"]) {
-        group.querySelector(`[name="${name}"]`).value = name === "topics"
+        group.querySelector('[name="' + name + '"]').value = name === "topics"
             ? (subject.topics || []).join("\n") : subject[name] || "";
     }
-    subjectForms.append(group);
+    $("settings-subjects").append(group);
     return group;
 }
 
 function openSettings() {
-    status("", false, "settings-status");
-    settingsForm.elements.daily_minutes.value = plan.settings.daily_minutes;
-    settingsForm.elements.revision_percent.value = plan.settings.revision_percent;
-    subjectForms.replaceChildren();
-    if (plan.settings.subjects.length) plan.settings.subjects.forEach(appendSubject);
-    else appendSubject();
-    dialog.showModal();
+    const fields = settings.elements;
+    const { daily_minutes, revision_percent, preferred_start, subjects } = plan.settings;
+    fields.daily_minutes.value = daily_minutes;
+    fields.revision_percent.value = revision_percent;
+    fields.preferred_start.value = preferred_start == null ? "" : clock(preferred_start);
+    $("settings-subjects").replaceChildren();
+    subjects.forEach(appendSubject);
+    const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    const rules = [];
+    for (const [date, limit] of Object.entries(plan.constraints?.daily_limits || {})) {
+        if (date >= key(new Date())) rules.push([date, `${shortDate.format(parse(date))} · ${limit ? duration(limit) : "Day off"}`]);
+    }
+    for (const day of plan.constraints?.free_weekdays || []) rules.push([String(day), `Every ${weekdays[day]} · Day off`]);
+    const container = $("active-constraints");
+    container.hidden = !rules.length;
+    container.replaceChildren(...rules.map(([value, text]) => {
+        const item = el("div", text);
+        item.dataset.constraint = value;
+        const remove = el("button", "Remove");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `Remove constraint for ${text}`);
+        remove.addEventListener("click", () => item.remove());
+        item.append(remove);
+        return item;
+    }));
+    notice("", false, "settings-status");
+    settingsDialog.showModal();
 }
 
 function readSettings() {
-    const subjects = Array.from(subjectForms.children, (group) => {
-        const value = (name) => group.querySelector(`[name="${name}"]`).value.trim();
-        return {
-            id: group.dataset.subject, name: value("name"), code: value("code"), exam_date: value("exam_date"),
-            topics: value("topics").split(/\r?\n/).map((topic) => topic.trim()).filter(Boolean),
-        };
+    const fields = settings.elements;
+    const subjects = Array.from($("settings-subjects").children, (group) => {
+        const value = (name) => group.querySelector('[name="' + name + '"]').value.trim();
+        return { id: group.dataset.subject, name: value("name"), code: value("code"), exam_date: value("exam_date"),
+            topics: value("topics").split(/\r?\n/).map((topic) => topic.trim()).filter(Boolean) };
     });
+    const retained = new Set(Array.from($("active-constraints").children, (item) => item.dataset.constraint));
     return {
-        daily_minutes: settingsForm.elements.daily_minutes.valueAsNumber,
-        revision_percent: settingsForm.elements.revision_percent.valueAsNumber,
-        subjects,
+        settings: { subjects, daily_minutes: fields.daily_minutes.valueAsNumber,
+            revision_percent: fields.revision_percent.valueAsNumber,
+            preferred_start: fields.preferred_start.value ? time(fields.preferred_start.value) : null },
+        remove_limits: Object.keys(plan.constraints?.daily_limits || {}).filter((date) => !retained.has(date)),
+        remove_weekdays: (plan.constraints?.free_weekdays || []).filter((day) => !retained.has(String(day))),
     };
 }
 
-async function changePlan(path, method, data, message, errorTarget = "planner-status") {
-    if (busy || !plan) return false;
-    busy = true;
-    status("", false, errorTarget);
-    updateControls();
-    try {
-        plan = await callPlanner(path, method, data);
-        render();
-        status(message);
-        return true;
-    } catch (error) {
-        status(error.message, true, errorTarget);
-        return false;
-    } finally {
-        busy = false;
-        updateControls();
-    }
+function snap(lane, y) {
+    return Math.round((y - lane.getBoundingClientRect().top) / lane.offsetHeight * 96) * 15;
 }
 
+function candidate(event) {
+    const lane = drag.resize ? drag.lane : document.elementFromPoint(event.clientX, event.clientY)?.closest(".time-lane");
+    if (!lane) return null;
+    const task = drag.task;
+    const start = drag.resize ? task.start : Math.max(0, Math.min(1440 - task.minutes,
+        snap(lane, event.clientY) - drag.offset));
+    const minutes = drag.resize ? Math.min(1440 - start, Math.max(15, snap(lane, event.clientY) - start)) : task.minutes;
+    const date = lane.dataset.day;
+    const overlaps = plan.tasks.some((other) => other.id !== task.id && occurs(other, date) &&
+        start < other.start + other.minutes && other.start < start + minutes);
+    return { lane, overlaps, task: { ...task, date, start, minutes } };
+}
+
+calendar.addEventListener("pointerdown", (event) => {
+    if (!plan || busy || proposal && preview || event.button !== 0) return;
+    const button = event.target.closest(".session");
+    const task = button && plan.tasks.find((item) => item.id === button.dataset.task);
+    if (!task || task.completed || task.weekly && task.date !== button.dataset.occurrence) return;
+    const lane = button.closest(".time-lane");
+    drag = { task, lane, resize: Boolean(event.target.closest(".resize-grip")),
+        x: event.clientX, y: event.clientY, offset: snap(lane, event.clientY) - task.start };
+    button.setPointerCapture(event.pointerId);
+});
+calendar.addEventListener("pointermove", (event) => {
+    if (!drag || (!drag.ghost && Math.hypot(drag.x - event.clientX, drag.y - event.clientY) < 5)) return;
+    drag.ghost?.remove();
+    const next = candidate(event);
+    drag.ghost = el("div", undefined, "drag-ghost");
+    if (next) {
+        const { lane, overlaps, task } = next;
+        drag.ghost.textContent = `${clock(task.start)}–${clock(task.start + task.minutes)}`;
+        drag.ghost.toggleAttribute("data-conflict", overlaps);
+        position(drag.ghost, task.start, task.minutes);
+        lane.append(drag.ghost);
+    }
+    const bounds = scroll.getBoundingClientRect();
+    if (event.clientY > bounds.bottom - 38) scroll.scrollTop += 12;
+    else if (event.clientY < bounds.top + 75) scroll.scrollTop -= 12;
+});
+calendar.addEventListener("pointerup", (event) => {
+    if (!drag) return;
+    const next = drag.ghost ? candidate(event) : null;
+    if (drag.ghost) suppressClick = Date.now() + 300;
+    drag.ghost?.remove();
+    const previous = drag.task;
+    drag = null;
+    if (!next || !differs(previous, next.task)) return;
+    if (next.overlaps) notice("This time overlaps with another session or unavailable block.", true);
+    else save(`/tasks/${encodeURIComponent(next.task.id)}`, "PATCH", { task: next.task }, "Session updated.");
+});
+calendar.addEventListener("pointercancel", () => {
+    drag?.ghost?.remove();
+    drag = null;
+});
 calendar.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-date]");
-    if (!button) return;
-    selectedDate = parseDate(button.dataset.date);
-    render();
-    calendar.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+    const date = event.target.closest("[data-day-link]");
+    if (date && view !== "day") {
+        selected = parse(date.dataset.dayLink);
+        view = "day";
+        renderCalendar();
+        focusTime();
+    }
+    const button = event.target.closest(".session");
+    if (!button || Date.now() < suppressClick || button.hasAttribute("data-preview")) return;
+    const task = plan?.tasks.find((item) => item.id === button.dataset.task);
+    if (task) openSession(task, task.date, task.start);
+});
+calendar.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".session") || proposal && preview) return;
+    const lane = event.target.closest(".time-lane");
+    if (lane) openSession(null, lane.dataset.day, Math.max(0, Math.min(1425, snap(lane, event.clientY))));
 });
 
-calendarViews.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-view]");
-    if (!button || button.dataset.view === calendarView) return;
-    calendarView = button.dataset.view;
-    render();
+form.addEventListener("change", (event) => {
+    if (["kind", "subject_id"].includes(event.target.name)) sessionFields();
 });
-
-byId("previous-period").addEventListener("click", () => moveCalendar(-1));
-byId("next-period").addEventListener("click", () => moveCalendar(1));
-byId("go-today").addEventListener("click", () => { selectedDate = new Date(); render(); });
-byId("open-settings").addEventListener("click", openSettings);
-byId("close-settings").addEventListener("click", () => dialog.close());
-byId("add-subject").addEventListener("click", () => {
-    if (subjectForms.children.length >= 12) {
-        status("Add up to 12 subjects.", true, "settings-status");
+form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const fields = form.elements;
+    const start = time(fields.start.value);
+    const minutes = time(fields.end.value) - start;
+    if (minutes <= 0) {
+        notice("End time must be later than start time. Split overnight blocks at 24:00.", true, "session-status");
         return;
     }
-    appendSubject().querySelector("input").focus();
-});
-subjectForms.addEventListener("click", (event) => {
-    const button = event.target.closest(".remove-subject");
-    if (button) {
-        button.closest("fieldset").remove();
-        byId("add-subject").focus();
+    const task = { kind: fields.kind.value, subject_id: fields.subject_id.value, topic: fields.topic.value,
+        date: fields.date.value, start, minutes, completed: fields.completed.checked, weekly: fields.weekly.checked };
+    const path = editing ? `/tasks/${encodeURIComponent(editing.id)}` : "/tasks";
+    if (await save(path, editing ? "PATCH" : "POST", { task }, "Session saved.", "session-status")) {
+        editor.close();
+        selected = parse(task.date);
+        renderCalendar();
+        focusTime(start);
     }
 });
-settingsForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const saved = await changePlan("", "PUT", { settings: readSettings() }, "Study plan saved.", "settings-status");
-    if (saved) dialog.close();
+$("delete-session").addEventListener("click", async () => {
+    if (editing && await save(`/tasks/${encodeURIComponent(editing.id)}`, "DELETE", {}, "Session deleted.", "session-status")) editor.close();
 });
-byId("replan").addEventListener("click", () => changePlan("/replan", "POST", {}, "Schedule updated."));
-byId("selected-tasks").addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-task]");
-    if (!button) return;
-    const id = button.dataset.task;
-    const completed = button.getAttribute("aria-pressed") !== "true";
-    const saved = await changePlan(`/tasks/${encodeURIComponent(id)}`, "PATCH", { completed },
-        completed ? "Study block completed." : "Study block marked incomplete.");
-    if (saved) byId("selected-tasks").querySelector(`[data-task="${id}"]`)?.focus({ preventScroll: true });
+$("duplicate-session").addEventListener("click", () => openSession(editing, editing.date, editing.start, true));
+$("close-session").addEventListener("click", () => editor.close());
+editor.addEventListener("close", () => {
+    editing = null;
+    calendar.querySelectorAll('.session[aria-pressed="true"]').forEach((item) =>
+        item.setAttribute("aria-pressed", "false"));
 });
 
-async function loadPlan() {
-    render();
-    try {
-        plan = await callPlanner();
-        render();
-        if (!plan.settings.subjects.length) status("Add your subjects and exam dates in Settings to build a schedule.");
-    } catch (error) {
-        status(error.message, true);
-    }
+function navigate(direction) {
+    if (view === "month") selected = new Date(selected.getFullYear(), selected.getMonth() + direction, 1);
+    else selected = shift(selected, direction * (view === "week" ? 7 : 1));
+    renderCalendar();
 }
 
-loadPlan();
+$("calendar-views").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-view]");
+    if (!button) return;
+    const month = view === "month";
+    view = button.dataset.view;
+    renderCalendar();
+    if (month) focusTime();
+});
+$("subject-filter").addEventListener("change", renderCalendar);
+$("previous-period").addEventListener("click", () => navigate(-1));
+$("next-period").addEventListener("click", () => navigate(1));
+$("go-today").addEventListener("click", () => { selected = new Date(); renderCalendar(); focusTime(minute()); });
+$("open-settings").addEventListener("click", openSettings);
+$("close-settings").addEventListener("click", () => $("settings-dialog").close());
+$("add-session").addEventListener("click", () => openSession(null, key(selected),
+    plan.settings.preferred_start ?? Math.min(1380, Math.floor(minute() / 15) * 15)));
+$("undo").addEventListener("click", () => save("/undo", "POST", {}, "Last schedule change undone."));
+$("replan").addEventListener("click", () => save("/replan", "POST", {}, "Schedule updated."));
+$("add-subject").addEventListener("click", () => {
+    if ($("settings-subjects").children.length >= 12) notice("Add up to 12 subjects.", true, "settings-status");
+    else appendSubject().querySelector("input").focus();
+});
+$("settings-subjects").addEventListener("click", (event) => {
+    const button = event.target.closest(".remove-subject");
+    if (!button) return;
+    button.closest("fieldset").remove();
+    $("add-subject").focus();
+});
+settings.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (await save("", "PUT", readSettings(), "Study plan saved.", "settings-status")) {
+        $("settings-dialog").close();
+        focusTime();
+    }
+});
+
+function toggleAgent(open) {
+    panel = open;
+    renderAgent();
+    controls();
+    $(open && plan ? "agent-message" : "toggle-agent").focus();
+}
+$("toggle-agent").addEventListener("click", () => toggleAgent(!panel));
+$("close-agent").addEventListener("click", () => toggleAgent(false));
+mobile.addEventListener("change", (event) => {
+    if (!event.matches) return;
+    view = "day";
+    panel = false;
+    render();
+    focusTime();
+});
+
+function addMessage(role, text, persist = true) {
+    const item = el("div", undefined, "agent-message");
+    item.dataset.role = role;
+    item.append(el("span", role === "user" ? "You" : "Planning Agent", "sr-only"), el("p", text));
+    const log = $("agent-history");
+    log.append(item);
+    log.scrollTop = log.scrollHeight;
+    if (persist) {
+        history = [...history, { role, content: text }].slice(-30);
+        if (historyKey) {
+            try { sessionStorage.setItem(historyKey, JSON.stringify(history)); } catch {
+                // Storage is optional for the chat.
+            }
+        }
+    }
+    return item;
+}
+
+agent.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = $("agent-message");
+    const text = input.value.trim();
+    if (!text || busy || !plan) return;
+    const previous = history.slice(-12);
+    input.value = "";
+    addMessage("user", text);
+    const waiting = addMessage("assistant", "Reviewing your schedule…", false);
+    busy = true;
+    controls();
+    try {
+        const result = await request("/proposal", "POST", { message: text, history: previous });
+        waiting.remove();
+        addMessage("assistant", result.message);
+        proposal = result.proposal;
+        preview = true;
+        render();
+        if (proposal) showProposal();
+    } catch (error) {
+        waiting.remove();
+        addMessage("assistant", error.message);
+        input.value = text;
+        await refreshConflict(error);
+    } finally {
+        busy = false;
+        controls();
+        input.focus();
+    }
+});
+$("preview-proposal").addEventListener("click", () => {
+    if (mobile.matches) {
+        showProposal();
+        toggleAgent(false);
+    } else if (!preview) showProposal();
+    else {
+        preview = false;
+        renderCalendar();
+        $("preview-proposal").setAttribute("aria-pressed", "false");
+    }
+});
+$("accept-proposal").addEventListener("click", async () => {
+    if (proposal && await save("/proposal/accept", "POST", { token: proposal.token }, "Proposed changes saved.")) {
+        addMessage("assistant", "Saved the accepted schedule changes.");
+        $("agent-message").focus();
+    }
+});
+$("reject-proposal").addEventListener("click", async () => {
+    if (!proposal || busy) return;
+    busy = true;
+    controls();
+    try {
+        await request("/proposal/reject", "POST", { token: proposal.token });
+        proposal = null;
+        addMessage("assistant", "Proposal discarded.");
+        render();
+    } catch (error) {
+        addMessage("assistant", error.message);
+    } finally {
+        busy = false;
+        controls();
+        $("agent-message").focus();
+    }
+});
+
+async function load() {
+    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts()
+        .find((part) => part.type === "timeZoneName");
+    $("timezone").textContent = zone?.value || "";
+    render();
+    focusTime();
+    try {
+        plan = await request();
+        const claims = localStorage.getItem("nudge_session_token").split(".")[1];
+        try {
+            const session = JSON.parse(atob(claims.replace(/-/g, "+").replace(/_/g, "/")));
+            if (session.sub) {
+                historyKey = `nudge_planner_history_${session.sub}`;
+                history = JSON.parse(sessionStorage.getItem(historyKey) || "[]");
+                for (const message of history) addMessage(message.role, message.content, false);
+            }
+        } catch {
+            // Non-JWT sessions can still use the Planner.
+        }
+        render();
+        focusTime();
+        if (!plan.settings.subjects.length) notice("Add subjects and exam dates in Settings to build your study plan.");
+    } catch (error) {
+        notice(error.message, true);
+    }
+}
+setInterval(nowLine, 30000);
+load();
