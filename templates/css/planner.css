@@ -91,7 +91,34 @@
 .day-heading[aria-current="date"] strong { color: var(--blue-strong); }
 .day-heading[aria-current="date"] { box-shadow: inset 0 2px var(--blue); }
 .day-heading[data-proposed-day] { box-shadow: inset 0 0 0 1px var(--blue); color: var(--blue-strong); }
-.day-heading .exam-label { color: #f1bf91; }
+.planner-page .exam-control {
+  background: #351d24; border-color: #874454; color: #ffb6c3; font-weight: 700;
+}
+.planner-page .exam-control:hover:not(:disabled),
+.planner-page .exam-card:hover:not(:disabled) { background: #602834; border-color: #fe8799; }
+.day-cell, .month-cell { min-width: 0; }
+.planner-page .day-heading, .planner-page .month-day { display: block; width: 100%; border-right: 0; }
+.day-cell:has(.study-summary), .month-cell:has(.study-summary) { background: #1e2a39; }
+.study-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px;
+  width: fit-content; max-width: 100%; margin: 3px 0 0; padding: 2px 5px;
+  border: 1px solid #486d99; border-radius: 4px; background: #263e59;
+  color: #b9ddff; font-size: 11px; font-weight: 720; line-height: 1.25;
+}
+.study-summary[data-complete] { background: #214139; border-color: #407365; color: #ade4cc; }
+.study-duration { white-space: nowrap; font-weight: 500; font-variant-numeric: tabular-nums; }
+.day-cell:has(.exam-cards), .month-cell:has(.exam-cards) { background: #2a1c22; }
+.day-cell:has(.exam-cards) .day-heading strong,
+.month-cell:has(.exam-cards) .month-day strong { color: #ff9aab; }
+.exam-cards { display: grid; gap: 4px; padding: 0 5px 6px; }
+.planner-page .exam-card {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
+  width: 100%; min-width: 0; min-height: 27px; padding: 4px 6px;
+  background: #4a222c; border: 1px solid #a65163; border-left: 3px solid #ff8096; color: #ffe5ea;
+  text-align: left; font-size: 11px; line-height: 1.25;
+}
+.exam-card strong { overflow-wrap: anywhere; }
+.exam-type { color: #ffb2bf; font-size: 9px; font-weight: 750; text-transform: uppercase; }
 .time-body { position: relative; }
 .time-axis, .time-lane { position: relative; height: calc(var(--hour) * 24); border-right: 1px solid var(--line); }
 .time-axis { background: #1c1d20; }
@@ -138,10 +165,12 @@
 .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-height: 100%; }
 .month-grid > * { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .month-label { text-align: center; color: var(--muted); padding: 6px; }
-.planner-page .month-day { border-radius: 0; text-align: left; align-content: start; background: transparent; min-height: 78px; }
-.month-day small { display: block; color: var(--muted); }
+.month-cell { min-height: 78px; }
+.planner-page .month-day { border: 0; border-radius: 0; text-align: left; background: transparent; min-height: 42px; }
+.planner-page .month-day { padding-inline: 5px; }
+.month-day .study-summary { padding-inline: 3px; font-size: 10px; }
 .month-day[aria-current] strong { color: var(--blue-strong); }
-.month-day[data-outside] { opacity: .58; }
+.month-cell[data-outside] { opacity: .58; }
 
 .agent-panel { border-left: 1px solid var(--line); background: var(--base); }
 .agent-header { display: flex; align-items: center; gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); }
@@ -188,6 +217,15 @@
 .planner-dialog header, .planner-dialog footer { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .planner-dialog footer { margin-top: 14px; justify-content: end; }
 .planner-dialog h2 { font-size: 19px; }
+#settings-load, #settings-form, #exams-form { margin-top: 12px; }
+#exam-date-fields label {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(125px, 155px);
+  align-items: center; gap: 10px; padding: 6px 0;
+}
+#exam-date-fields input { width: 100%; }
+#exams-empty { margin-bottom: 8px; }
+#retry-settings, #settings-signin { margin-top: 8px; }
+#settings-signin { display: inline-block; color: var(--blue); text-decoration: underline; }
 .planner-dialog label { display: grid; gap: 4px; min-width: 0; margin: 8px 0; color: #d5d8df; font-size: 13px; }
 .planner-dialog input:not([type="checkbox"]), .planner-dialog textarea, .planner-dialog select {
   width: 100%; min-width: 0; padding: 6px 8px; background: var(--base); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: inherit;
@@ -195,7 +233,8 @@
 .planner-dialog textarea { resize: vertical; }
 .planner-dialog .check-field { display: flex; align-items: center; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px; }
-.field-grid.times, .subject-fields { grid-template-columns: 1.45fr 1fr 1fr; }
+.field-grid.times { grid-template-columns: 1.45fr 1fr 1fr; }
+.subject-fields { grid-template-columns: 1.45fr 1fr; }
 .subject-form { border: 1px solid var(--line); border-radius: 5px; min-width: 0; margin: 10px 0; padding: 8px 10px; }
 .subject-form legend { color: var(--muted); padding-inline: 5px; }
 #active-constraints { padding: 7px 0; font-size: 12px; color: var(--muted); }
@@ -218,4 +257,8 @@
   .workspace-title { margin-bottom: 9px; }
   .calendar-footer { padding-inline: 8px; }
   .planner-page { --gutter: 48px; }
+}
+@media (max-width: 430px) {
+  .planner-page .month-day { padding-inline: 3px; }
+  .month-day .study-duration { display: none; }
 }

@@ -5,7 +5,9 @@ const calendar = $("calendar-grid");
 const scroll = $("calendar-scroll");
 const editor = $("session-dialog");
 const form = $("session-form");
+const settingsDialog = $("settings-dialog");
 const settings = $("settings-form");
+const examsForm = $("exams-form");
 const agent = $("agent-form");
 const mobile = matchMedia("(max-width: 700px)");
 const colors = ["#83b5f0", "#b1a0df", "#83c6ac", "#d0a079", "#c28fac", "#79bbca", "#bdbc7c"];
@@ -16,6 +18,8 @@ const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 let selected = new Date();
 let view = mobile.matches ? "day" : "week";
 let plan;
+let settingsMode = "subjects";
+let focusedExam;
 let busy = false;
 let editing;
 let proposal;
@@ -156,14 +160,47 @@ function dateHeader(day, tasks, month = false) {
     heading.type = "button";
     heading.dataset.dayLink = date;
     if (date === key(new Date())) heading.setAttribute("aria-current", "date");
-    if (month) heading.toggleAttribute("data-outside", day.getMonth() !== selected.getMonth());
-    const minutes = duration(total(tasks.filter((task) => task.date === date)));
-    heading.setAttribute("aria-label", `${fullDate.format(day)}, ${minutes} scheduled`);
+    const study = visible(tasks, date).filter((task) => task.kind !== "Unavailable");
+    const count = study.length;
+    const completed = study.filter((task) => task.completed).length;
+    const minutes = duration(total(study));
+    const summary = count
+        ? `${count} study ${count === 1 ? "session" : "sessions"}, ${minutes}, ${completed} completed`
+        : "no study sessions";
+    heading.setAttribute("aria-label", `${fullDate.format(day)}, ${summary}`);
     if (!month) heading.append(el("small", weekday.format(day)));
-    heading.append(el("strong", day.getDate()), el(month ? "small" : "span", minutes));
-    const exams = plan?.settings.subjects.filter((subject) => subject.exam_date === date) || [];
-    if (exams.length) heading.append(el("small", `${exams.map((exam) => exam.code).join(", ")} exam`, "exam-label"));
+    heading.append(el("strong", day.getDate()));
+    if (count) {
+        const badge = el("span", undefined, "study-summary");
+        badge.toggleAttribute("data-complete", completed === count);
+        badge.append(el("span", completed === count ? "✓ Done" : `${count} study`), el("span", minutes, "study-duration"));
+        heading.append(badge);
+    }
     return heading;
+}
+
+function calendarDay(day, tasks, month = false) {
+    const date = key(day);
+    const cell = el("div", undefined, month ? "month-cell" : "day-cell");
+    if (month) cell.toggleAttribute("data-outside", day.getMonth() !== selected.getMonth());
+    cell.append(dateHeader(day, tasks, month));
+    const filter = $("subject-filter").value;
+    const exams = (plan?.settings.subjects || []).filter((subject) =>
+        subject.exam_date === date && (!filter || subject.id === filter));
+    if (exams.length) {
+        const cards = el("div", undefined, "exam-cards");
+        for (const exam of exams) {
+            const card = el("button", undefined, "exam-card");
+            card.type = "button";
+            card.dataset.examSubject = exam.id;
+            card.setAttribute("aria-label", `Edit ${exam.name} exam on ${fullDate.format(day)}`);
+            card.title = `${exam.name} exam`;
+            card.append(el("span", "Exam", "exam-type"), el("strong", exam.code));
+            cards.append(card);
+        }
+        cell.append(cards);
+    }
+    return cell;
 }
 
 function timeGrid(days, current, tasks, show) {
@@ -181,9 +218,9 @@ function timeGrid(days, current, tasks, show) {
     body.append(axis);
     for (const day of days) {
         const date = key(day);
-        const heading = dateHeader(day, tasks);
-        heading.toggleAttribute("data-proposed-day", show && proposal.focus_date === date);
-        head.append(heading);
+        const cell = calendarDay(day, tasks);
+        cell.firstElementChild.toggleAttribute("data-proposed-day", show && proposal.focus_date === date);
+        head.append(cell);
         const lane = el("div", undefined, "time-lane");
         lane.dataset.day = date;
         lane.toggleAttribute("data-today", date === key(new Date()));
@@ -223,6 +260,9 @@ function renderCalendar() {
     const current = plan?.tasks || [];
     const show = Boolean(proposal && preview);
     const tasks = show ? proposal.tasks : current;
+    const weekDates = new Set(days.map(key));
+    $("weekly-label").textContent = `Study · Week of ${shortDate.format(days[0])}`;
+    $("weekly-minutes").textContent = plan ? duration(total(tasks.filter((task) => weekDates.has(task.date)))) : "—";
     if (view === "month") {
         const first = new Date(selected.getFullYear(), selected.getMonth(), 1);
         const last = new Date(selected.getFullYear(), selected.getMonth() + 1, 0);
@@ -230,7 +270,7 @@ function renderCalendar() {
         const count = Math.ceil((last.getDate() + (first.getDay() + 6) % 7) / 7) * 7;
         const grid = el("div", undefined, "month-grid");
         for (const day of week(first)) grid.append(el("div", weekday.format(day), "month-label"));
-        for (let index = 0; index < count; index += 1) grid.append(dateHeader(shift(start, index), tasks, true));
+        for (let index = 0; index < count; index += 1) grid.append(calendarDay(shift(start, index), tasks, true));
         calendar.replaceChildren(grid);
     } else {
         timeGrid(view === "day" ? [selected] : days, current, tasks, show);
@@ -263,11 +303,11 @@ function notice(message, error = false, target = "planner-status") {
 
 function controls() {
     const disabled = busy || !plan;
-    for (const id of ["open-settings", "add-session", "agent-message", "delete-session",
+    for (const id of ["add-session", "agent-message", "delete-session",
         "duplicate-session", "accept-proposal", "reject-proposal"]) $(id).disabled = disabled;
     $("replan").disabled = disabled || !plan.settings.subjects.length;
     $("undo").disabled = disabled || !plan.can_undo;
-    for (const target of [form, settings, agent]) target.querySelector('button[type="submit"]').disabled = disabled;
+    for (const target of [form, settings, examsForm, agent]) target.querySelector('button[type="submit"]').disabled = disabled;
     $("agent-suggestions").querySelectorAll("button").forEach((button) => { button.disabled = disabled; });
 }
 
@@ -275,6 +315,7 @@ async function request(path = "", method = "GET", data = {}) {
     const token = localStorage.getItem("nudge_session_token");
     if (!token) {
         $("planner-signin").hidden = false;
+        $("settings-signin").hidden = false;
         throw new Error("Sign in to create and save your study plan.");
     }
     const options = { method, headers: { Authorization: `Bearer ${token}` } };
@@ -283,7 +324,10 @@ async function request(path = "", method = "GET", data = {}) {
         options.body = JSON.stringify({ version: plan.version, today: key(new Date()), minute: minute(), ...data });
     }
     const response = await fetch(`/api/planner${path}`, options);
-    if (response.status === 401) $("planner-signin").hidden = false;
+    if (response.status === 401) {
+        $("planner-signin").hidden = false;
+        $("settings-signin").hidden = false;
+    }
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
         const error = new Error(body.message || "Could not reach your study plan. Try again.");
@@ -356,7 +400,7 @@ function renderCoverage() {
         details.append(summary, list);
         return details;
     });
-    container.replaceChildren(...(rows.length ? rows : [el("p", "Add subjects in Settings to see syllabus coverage.")]));
+    container.replaceChildren(...(rows.length ? rows : [el("p", "Add subjects to see syllabus coverage.")]));
     const unscheduled = plan?.unscheduled || [];
     $("unscheduled").hidden = !unscheduled.length;
     $("unscheduled-heading").textContent = `${unscheduled.length} items need more study time`;
@@ -366,11 +410,9 @@ function renderCoverage() {
 
 function context() {
     const today = key(new Date());
-    const dates = new Set(week(new Date()).map(key));
-    const exam = (plan?.settings.subjects || []).filter((subject) => subject.exam_date >= today)
+    const exam = (plan?.settings.subjects || []).filter((subject) => subject.exam_date && subject.exam_date >= today)
         .sort((a, b) => a.exam_date.localeCompare(b.exam_date))[0];
     $("daily-capacity").textContent = plan ? duration(plan.settings.daily_minutes) : "—";
-    $("weekly-minutes").textContent = plan ? duration(total(plan.tasks.filter((task) => dates.has(task.date)))) : "—";
     $("revision-percent").textContent = plan ? `${plan.settings.revision_percent}%` : "—";
     $("exam-caption").textContent = exam ? `${exam.code} · ${shortDate.format(parse(exam.exam_date))}` : "—";
     const suggestions = ["I only have one hour tomorrow", "Keep Sunday free",
@@ -469,7 +511,7 @@ function openSession(task, date, start, duplicate = false) {
     fields.end.value = clock(Math.min(1440, start + (task?.minutes || 60)));
     fields.completed.checked = Boolean(task?.completed && !duplicate);
     fields.weekly.checked = Boolean(task?.weekly);
-    $("session-title").textContent = duplicate ? "Duplicate session" : task ? "Edit session" : "Add session";
+    $("session-title").textContent = duplicate ? "Duplicate session" : task ? "Edit session" : "Add study session";
     $("delete-session").hidden = !editing;
     $("duplicate-session").hidden = !editing;
     notice("", false, "session-status");
@@ -483,7 +525,7 @@ function openSession(task, date, start, duplicate = false) {
 function appendSubject(subject = {}) {
     const group = $("subject-form-template").content.firstElementChild.cloneNode(true);
     group.dataset.subject = subject.id || "";
-    for (const name of ["name", "code", "exam_date", "topics"]) {
+    for (const name of ["name", "code", "topics"]) {
         group.querySelector('[name="' + name + '"]').value = name === "topics"
             ? (subject.topics || []).join("\n") : subject[name] || "";
     }
@@ -491,7 +533,7 @@ function appendSubject(subject = {}) {
     return group;
 }
 
-function openSettings() {
+function populateSettings() {
     const fields = settings.elements;
     const { daily_minutes, revision_percent, preferred_start, subjects } = plan.settings;
     fields.daily_minutes.value = daily_minutes;
@@ -518,14 +560,52 @@ function openSettings() {
         return item;
     }));
     notice("", false, "settings-status");
-    settingsDialog.showModal();
+    return subjects.length ? $("add-subject") : appendSubject().querySelector("input");
+}
+
+function populateExams() {
+    const subjects = plan.settings.subjects;
+    const fields = $("exam-date-fields");
+    let firstField;
+    fields.replaceChildren(...subjects.map((subject) => {
+        const label = el("label", `${subject.name} (${subject.code})`);
+        const input = el("input");
+        input.type = "date";
+        input.name = subject.id;
+        input.value = subject.exam_date || "";
+        input.max = key(shift(new Date(), 365));
+        if (!firstField || subject.id === focusedExam) firstField = input;
+        label.append(input);
+        return label;
+    }));
+    $("exams-empty").hidden = $("exams-add-subject").hidden = Boolean(subjects.length);
+    $("exams-footer").hidden = !subjects.length;
+    notice("", false, "exams-status");
+    return firstField || $("exams-add-subject");
+}
+
+function populatePlanEditor() {
+    $("settings-load").hidden = true;
+    settings.hidden = settingsMode !== "subjects";
+    examsForm.hidden = settingsMode !== "exams";
+    return settingsMode === "exams" ? populateExams() : populateSettings();
+}
+
+function openSettings(mode, subjectId) {
+    settingsMode = mode;
+    focusedExam = subjectId;
+    $("settings-title").textContent = mode === "exams" ? "Exams" : "Subjects";
+    const firstField = plan ? populatePlanEditor() : null;
+    if (!settingsDialog.open) settingsDialog.showModal();
+    firstField?.focus();
 }
 
 function readSettings() {
     const fields = settings.elements;
     const subjects = Array.from($("settings-subjects").children, (group) => {
         const value = (name) => group.querySelector('[name="' + name + '"]').value.trim();
-        return { id: group.dataset.subject, name: value("name"), code: value("code"), exam_date: value("exam_date"),
+        return { id: group.dataset.subject, name: value("name"), code: value("code"),
+            exam_date: plan.settings.subjects.find((subject) => subject.id === group.dataset.subject)?.exam_date,
             topics: value("topics").split(/\r?\n/).map((topic) => topic.trim()).filter(Boolean) };
     });
     const retained = new Set(Array.from($("active-constraints").children, (item) => item.dataset.constraint));
@@ -597,12 +677,21 @@ calendar.addEventListener("pointercancel", () => {
     drag = null;
 });
 calendar.addEventListener("click", (event) => {
+    const exam = event.target.closest("[data-exam-subject]");
+    if (exam) {
+        openSettings("exams", exam.dataset.examSubject);
+        return;
+    }
     const date = event.target.closest("[data-day-link]");
     if (date && view !== "day") {
         selected = parse(date.dataset.dayLink);
+        const tasks = preview && proposal ? proposal.tasks : plan?.tasks || [];
+        const firstStudy = visible(tasks, date.dataset.dayLink)
+            .filter((task) => task.kind !== "Unavailable")
+            .sort((a, b) => Number(a.completed) - Number(b.completed) || a.start - b.start)[0];
         view = "day";
         renderCalendar();
-        focusTime();
+        focusTime(firstStudy?.start);
     }
     const button = event.target.closest(".session");
     if (!button || Date.now() < suppressClick || button.hasAttribute("data-preview")) return;
@@ -666,8 +755,11 @@ $("subject-filter").addEventListener("change", renderCalendar);
 $("previous-period").addEventListener("click", () => navigate(-1));
 $("next-period").addEventListener("click", () => navigate(1));
 $("go-today").addEventListener("click", () => { selected = new Date(); renderCalendar(); focusTime(minute()); });
-$("open-settings").addEventListener("click", openSettings);
-$("close-settings").addEventListener("click", () => $("settings-dialog").close());
+$("open-settings").addEventListener("click", () => openSettings("subjects"));
+$("open-exams").addEventListener("click", () => openSettings("exams"));
+$("exams-add-subject").addEventListener("click", () => openSettings("subjects"));
+$("close-settings").addEventListener("click", () => settingsDialog.close());
+$("retry-settings").addEventListener("click", loadPlan);
 $("add-session").addEventListener("click", () => openSession(null, key(selected),
     plan.settings.preferred_start ?? Math.min(1380, Math.floor(minute() / 15) * 15)));
 $("undo").addEventListener("click", () => save("/undo", "POST", {}, "Last schedule change undone."));
@@ -684,8 +776,27 @@ $("settings-subjects").addEventListener("click", (event) => {
 });
 settings.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (await save("", "PUT", readSettings(), "Study plan saved.", "settings-status")) {
-        $("settings-dialog").close();
+    if (await save("", "PUT", readSettings(), "Subjects saved. Set or edit exam dates in Exams.", "settings-status")) {
+        settingsDialog.close();
+        focusTime();
+    }
+});
+examsForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!plan?.settings.subjects.length) return;
+    const subjects = plan.settings.subjects.map((subject) => ({
+        ...subject,
+        exam_date: examsForm.elements.namedItem(subject.id).value || null,
+    }));
+    const changed = subjects.find((subject, index) => subject.exam_date !== plan.settings.subjects[index].exam_date);
+    if (!changed) {
+        settingsDialog.close();
+        return;
+    }
+    if (await save("", "PUT", { settings: { ...plan.settings, subjects } }, "Exam dates updated.", "exams-status")) {
+        settingsDialog.close();
+        if (changed.exam_date) selected = parse(changed.exam_date);
+        renderCalendar();
         focusTime();
     }
 });
@@ -789,12 +900,9 @@ $("reject-proposal").addEventListener("click", async () => {
     }
 });
 
-async function load() {
-    const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts()
-        .find((part) => part.type === "timeZoneName");
-    $("timezone").textContent = zone?.value || "";
-    render();
-    focusTime();
+async function loadPlan() {
+    $("settings-load-status").textContent = "Loading your study plan…";
+    $("retry-settings").hidden = true;
     try {
         plan = await request();
         const claims = localStorage.getItem("nudge_session_token").split(".")[1];
@@ -810,10 +918,19 @@ async function load() {
         }
         render();
         focusTime();
-        if (!plan.settings.subjects.length) notice("Add subjects and exam dates in Settings to build your study plan.");
+        if (settingsDialog.open) populatePlanEditor().focus();
+        notice(plan.settings.subjects.length ? "" : "Add a subject, then set its exam date to build your study plan.");
     } catch (error) {
         notice(error.message, true);
+        $("settings-load-status").textContent = error.message;
+        $("retry-settings").hidden = !$("settings-signin").hidden;
     }
 }
+
+const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts()
+    .find((part) => part.type === "timeZoneName");
+$("timezone").textContent = zone?.value || "";
+render();
+focusTime();
 setInterval(nowLine, 30000);
-load();
+loadPlan();

@@ -48,9 +48,10 @@
                         <select id="subject-filter"><option value="">All subjects</option></select>
                         <div class="toolbar-actions">
                             <button type="button" id="undo" disabled>Undo</button>
-                            <button type="button" id="open-settings" disabled>Settings</button>
+                            <button type="button" id="open-settings" aria-haspopup="dialog" aria-controls="settings-dialog">Subjects</button>
+                            <button type="button" id="open-exams" class="exam-control" aria-haspopup="dialog" aria-controls="settings-dialog">Exams</button>
                             <button type="button" id="replan" disabled>Replan</button>
-                            <button type="button" class="primary" id="add-session" disabled>+ Session</button>
+                            <button type="button" class="primary" id="add-session" disabled>+ Study session</button>
                             <button type="button" id="toggle-agent" aria-controls="planning-agent" aria-expanded="true">Planning Agent</button>
                         </div>
                     </div>
@@ -76,7 +77,7 @@
                 </header>
                 <dl class="agent-context">
                     <div><dt>Daily capacity</dt><dd id="daily-capacity">—</dd></div>
-                    <div><dt>Scheduled this week</dt><dd id="weekly-minutes">—</dd></div>
+                    <div><dt id="weekly-label">Study this week</dt><dd id="weekly-minutes">—</dd></div>
                     <div><dt>Next exam</dt><dd id="exam-caption">—</dd></div>
                     <div><dt>Revision buffer</dt><dd id="revision-percent">—</dd></div>
                 </dl>
@@ -115,28 +116,40 @@
     </main>
 
     <dialog id="settings-dialog" class="planner-dialog" aria-labelledby="settings-title">
-        <form id="settings-form">
-            <header>
-                <h2 id="settings-title">Planner settings</h2>
-                <button type="button" aria-label="Close settings" id="close-settings">×</button>
-            </header>
+        <header>
+            <h2 id="settings-title">Subjects</h2>
+            <button type="button" aria-label="Close" id="close-settings">×</button>
+        </header>
+        <div id="settings-load">
+            <p class="planner-status" id="settings-load-status" role="status">Loading your study plan…</p>
+            <button type="button" id="retry-settings" hidden>Retry</button>
+        </div>
+        <form id="settings-form" hidden>
+            <div id="settings-subjects"></div>
+            <button type="button" id="add-subject">+ Add subject</button>
             <div class="field-grid">
                 <label>Daily study minutes <input name="daily_minutes" type="number" min="15" max="720" required></label>
                 <label>Revision buffer (%) <input name="revision_percent" type="number" min="0" max="80" required></label>
                 <label>Preferred study start <input name="preferred_start" type="time" max="23:45"></label>
             </div>
             <div id="active-constraints" hidden></div>
-            <div id="settings-subjects"></div>
-            <button type="button" id="add-subject">+ Add subject</button>
             <p class="planner-status" id="settings-status" role="alert" hidden></p>
-            <footer><button type="submit" class="primary">Save and plan</button></footer>
+            <footer><button type="submit" class="primary">Save subjects</button></footer>
         </form>
+        <form id="exams-form" hidden>
+            <p id="exams-empty" class="planner-status" hidden>Add a subject before setting its exam date.</p>
+            <button type="button" id="exams-add-subject" hidden>Add a subject</button>
+            <div id="exam-date-fields"></div>
+            <p class="planner-status" id="exams-status" role="alert" hidden></p>
+            <footer id="exams-footer"><button type="submit" class="primary">Save exam dates</button></footer>
+        </form>
+        <a id="settings-signin" href="/login.html" hidden>Sign in</a>
     </dialog>
 
     <dialog id="session-dialog" class="planner-dialog" aria-labelledby="session-title">
         <form id="session-form">
             <header>
-                <h2 id="session-title">Add session</h2>
+                <h2 id="session-title">Add study session</h2>
                 <button type="button" id="close-session" aria-label="Close session">×</button>
             </header>
             <div class="field-grid">
@@ -167,7 +180,6 @@
             <div class="field-grid subject-fields">
                 <label>Subject name <input name="name" maxlength="80" required></label>
                 <label>Code <input name="code" maxlength="12" placeholder="DBMS" required></label>
-                <label>Exam date <input name="exam_date" type="date" required></label>
             </div>
             <label>Topics, one per line <textarea name="topics" rows="3" required></textarea></label>
             <button type="button" class="remove-subject">Remove subject</button>

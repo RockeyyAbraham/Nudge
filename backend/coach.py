@@ -14,7 +14,7 @@ NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "half": 0.5}
 
 def get_exam_schedule(plan):
     return [{key: subject[key] for key in ("id", "name", "code", "exam_date")}
-            for subject in plan["settings"]["subjects"]]
+            for subject in plan["settings"]["subjects"] if subject["exam_date"]]
 
 
 def get_progress_summary(plan, today, minute):
@@ -142,7 +142,10 @@ def _move_sessions(tasks, moving, settings, constraints, today, minute, evening=
     for task in sorted(moving, key=lambda item: (item["kind"] == "Revision", item["date"], item["start"])):
         day = max(today, date.fromisoformat(task["date"]))
         subject = subjects.get(task["subject_id"])
-        deadline = date.fromisoformat(subject["exam_date"]) if subject else day
+        deadline = day
+        if subject:
+            exam_date = subject["exam_date"]
+            deadline = date.fromisoformat(exam_date) if exam_date else max(day + timedelta(days=1), today + timedelta(days=366))
         remaining = task["minutes"]
         first = True
         study_day, study_end = ("", 0)
@@ -186,8 +189,8 @@ def propose_adjustment(plan, intent, today, minute):
         raise ValueError("Choose a date between today and one year from now.")
 
     if action in ("prioritize", "revision"):
-        if intent.get("subject_id") not in {subject["id"] for subject in settings["subjects"]}:
-            raise ValueError("Choose a subject from your study plan.")
+        if intent.get("subject_id") not in {subject["id"] for subject in settings["subjects"] if subject["exam_date"]}:
+            raise ValueError("Set an exam date before asking to prioritize study or revision for this subject.")
         if action == "revision" and not 15 <= (intent.get("minutes") or 0) <= 720:
             raise ValueError("Enter between 15 and 720 revision minutes.")
         if action == "revision":
@@ -258,7 +261,8 @@ def propose_adjustment(plan, intent, today, minute):
     for task in scheduled:
         if task["completed"] or task["kind"] == "Unavailable" or task == before.get(task["id"]):
             continue
-        if task["date"] >= exam_dates.get(task["subject_id"], ""):
+        deadline = exam_dates.get(task["subject_id"])
+        if deadline and task["date"] >= deadline:
             raise ValueError("An adjustment would put study on or after its exam date.")
         validate_placement(task, (other for other in scheduled if other is not task), settings, constraints)
     edits = sum(before.get(key) != changed.get(key) for key in before.keys() | changed.keys())

@@ -37,12 +37,13 @@ def validate_settings(data, today):
             raise ValueError("Enter valid subject details.")
         name = _required_text(subject.get("name"), 80, "Subject name")
         code = _required_text(subject.get("code"), 12, "Subject code").upper()
+        exam_date = subject.get("exam_date")
         try:
             subject_id = str(UUID(subject["id"])) if subject.get("id") else str(uuid4())
-            exam = date.fromisoformat(subject["exam_date"])
+            exam = None if exam_date in (None, "") else date.fromisoformat(exam_date)
         except (AttributeError, KeyError, TypeError, ValueError):
             raise ValueError(f"Enter a valid exam date and subject ID for {name}.") from None
-        if exam > today + timedelta(days=365):
+        if exam and exam > today + timedelta(days=365):
             raise ValueError(f"Set an exam date within the next year for {name}.")
         if code in codes or subject_id in ids:
             raise ValueError("Use a unique code for each subject.")
@@ -57,7 +58,7 @@ def validate_settings(data, today):
             raise ValueError(f"Use each topic name only once in {name}.")
         normalized.append({
             "id": subject_id, "name": name, "code": code,
-            "exam_date": exam.isoformat(), "topics": topics,
+            "exam_date": exam.isoformat() if exam else None, "topics": topics,
         })
 
     start = data.get("preferred_start")
@@ -102,7 +103,7 @@ def build_schedule(settings, existing_tasks, today, constraints=None, minute=0, 
     unscheduled = []
     revision_percent = settings["revision_percent"]
     priority = intent.get("subject_id") if intent.get("action") == "prioritize" else None
-    subjects = sorted(settings["subjects"], key=lambda subject: (
+    subjects = sorted((subject for subject in settings["subjects"] if subject["exam_date"]), key=lambda subject: (
         subject["id"] != priority, subject["exam_date"]))
     revision_work = []
 
@@ -259,8 +260,8 @@ def calendar_task(data, settings, existing=None):
     else:
         subject = next((item for item in settings["subjects"] if item["id"] == data.get("subject_id")), None)
         if not subject:
-            raise ValueError("Choose a subject from Planner settings.")
-        if not task["completed"] and day >= subject["exam_date"]:
+            raise ValueError("Choose a subject from the Planner.")
+        if not task["completed"] and subject["exam_date"] and day >= subject["exam_date"]:
             raise ValueError("Schedule this session before its exam date.")
         task.update(subject_id=subject["id"], code=subject["code"])
     return task

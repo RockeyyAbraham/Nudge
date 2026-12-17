@@ -54,6 +54,34 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(replanned.json["tasks"][0]["id"], task["id"])
         self.assertTrue(replanned.json["tasks"][0]["completed"])
 
+    def test_subject_and_study_session_can_be_added_before_exam(self):
+        today = datetime.now(timezone.utc).date()
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        exam = (today + timedelta(days=5)).isoformat()
+        created = self.call("PUT", version=0, today=today.isoformat(), settings={
+            "daily_minutes": 120, "revision_percent": 20,
+            "subjects": [{"name": "Databases", "code": "DBMS", "topics": ["Recovery"]}],
+        })
+        self.assertEqual(created.status_code, 200)
+        plan = created.json
+        self.assertEqual(plan["tasks"], [])
+        subject = plan["settings"]["subjects"][0]
+        self.assertIsNone(subject["exam_date"])
+        session = self.call("POST", "/tasks", version=plan["version"], task={
+            "kind": "Practice", "topic": "Recovery", "date": tomorrow,
+            "subject_id": subject["id"], "start": 1020, "minutes": 30,
+        })
+        self.assertEqual(session.status_code, 200)
+
+        subject["exam_date"] = exam
+        updated = self.call("PUT", version=session.json["version"], today=today.isoformat(),
+                            settings=plan["settings"])
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json["settings"]["subjects"][0]["exam_date"], exam)
+        self.assertIn(session.json["tasks"][0], updated.json["tasks"])
+        self.assertTrue(any(task["kind"] == "Study" for task in updated.json["tasks"]))
+        self.assertTrue(all(task["date"] < exam for task in updated.json["tasks"]))
+
     def test_timed_sessions_unavailability_and_undo(self):
         today = datetime.now(timezone.utc).date()
         tomorrow = (today + timedelta(days=1)).isoformat()
