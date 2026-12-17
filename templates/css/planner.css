@@ -223,7 +223,8 @@
 .planner-dialog footer { margin-top: 14px; justify-content: end; }
 .planner-dialog h2 { font-size: 19px; }
 #settings-load, #settings-form, #exams-form { margin-top: 12px; }
-#exam-course-source, #exam-date-hint { color: var(--muted); font-size: 12px; }
+#exam-course-source, #exam-date-hint, .planner-help { color: var(--muted); font-size: 12px; }
+#retry-syllabus { margin-top: 6px; }
 #exam-edit-subject { font-weight: 700; }
 #exams-form input[readonly] { color: var(--muted); }
 .planner-dialog .exam-actions { justify-content: space-between; }

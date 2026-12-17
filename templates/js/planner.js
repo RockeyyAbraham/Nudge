@@ -10,6 +10,7 @@ const settings = $("settings-form");
 const examsForm = $("exams-form");
 const examSubject = examsForm.elements.subject;
 const examDate = examsForm.elements.exam_date;
+const examModules = examsForm.elements.module_count;
 const agent = $("agent-form");
 const mobile = matchMedia("(max-width: 700px)");
 const colors = ["#83b5f0", "#b1a0df", "#83c6ac", "#d0a079", "#c28fac", "#79bbca", "#bdbc7c"];
@@ -22,6 +23,10 @@ let view = mobile.matches ? "day" : "week";
 let plan;
 let settingsMode = "subjects";
 let focusedExam;
+let syllabusRequest = 0;
+let syllabusState;
+let syllabusModules = [];
+let syllabusCheckedCode;
 let busy = false;
 let editing;
 let proposal;
@@ -314,7 +319,8 @@ function controls() {
     $("replan").disabled = disabled || !plan.settings.subjects.length;
     $("undo").disabled = disabled || !plan.can_undo;
     for (const target of [form, settings, agent]) target.querySelector('button[type="submit"]').disabled = disabled;
-    examsForm.querySelector('button[type="submit"]').disabled = disabled || examDate.disabled;
+    examsForm.querySelector('button[type="submit"]').disabled = disabled || examDate.disabled ||
+        Boolean(examDate.value && syllabusState);
     $("agent-suggestions").querySelectorAll("button").forEach((button) => { button.disabled = disabled; });
 }
 
@@ -536,6 +542,11 @@ function appendSubject(subject = {}) {
         group.querySelector('[name="' + name + '"]').value = name === "topics"
             ? (subject.topics || []).join("\n") : subject[name] || "";
     }
+    if (subject.module_count) {
+        group.querySelector('[name="code"]').readOnly = true;
+        group.querySelector('[name="topics"]').readOnly = true;
+        group.querySelector(".subject-syllabus-hint").hidden = false;
+    }
     $("settings-subjects").append(group);
     return group;
 }
@@ -631,6 +642,76 @@ function examCodeConflict(subject, course) {
         && subject.name !== subject.code;
 }
 
+function updateSyllabusInfo() {
+    if (examModules.disabled) return;
+    const count = Number(examModules.value);
+    const pages = [...new Set(syllabusModules.slice(0, count).flatMap((module) => module.pages))];
+    $("exam-syllabus-info").textContent = pages.length
+        ? `Original KTU CSE syllabus · PDF pages ${pages.join(", ")}.`
+        : examModules.value === "manual" ? "Uses the topics already saved in Subjects."
+            : "Choose how many modules to study, starting with Module 1.";
+    examModules.required = Boolean(examDate.value);
+}
+
+async function loadExamSyllabus() {
+    const current = ++syllabusRequest;
+    const code = examsForm.elements.code.value.trim().toUpperCase();
+    const info = $("exam-syllabus-info");
+    const field = $("exam-modules-field");
+    field.hidden = examModules.disabled = true;
+    $("retry-syllabus").hidden = true;
+    syllabusState = null;
+    syllabusCheckedCode = null;
+    info.hidden = examDate.disabled || !code;
+    if (info.hidden) {
+        controls();
+        return;
+    }
+    syllabusState = "loading";
+    info.textContent = "Checking the original KTU CSE syllabus…";
+    controls();
+    try {
+        const { modules, title } = await request(`/syllabus/${encodeURIComponent(code)}`);
+        if (current !== syllabusRequest) return;
+        syllabusCheckedCode = code;
+        const course = selectedExamCourse();
+        const existing = examCourseMatch(course, code);
+        if (!modules.length) {
+            info.textContent = "No numbered modules for this course in the uploaded syllabus. Add topics under Subjects to generate sessions.";
+            return;
+        }
+        // Older Planner entries can have a manually assigned course code.
+        const sourceName = (name) => name.split(" (")[0].toLowerCase().replaceAll("&", " and ")
+            .replace(/[^a-z0-9]+/g, " ").trim();
+        const sourceTitle = sourceName(title);
+        const enteredName = sourceName(course.name || existing?.name || "");
+        const initials = sourceTitle.split(" ").filter((word) => !["and", "for", "of"].includes(word))
+            .map((word) => word[0]).join("");
+        const isDbms = code === "PCCST402" && enteredName === "dbms";
+        if (enteredName && enteredName !== sourceTitle && enteredName !== initials && !isDbms && !existing?.module_count) {
+            info.textContent = `The syllabus lists ${title} for ${code}. Check the course name and code in Subjects before using its modules.`;
+            return;
+        }
+        syllabusModules = modules;
+        examModules.replaceChildren(new Option("Select modules", ""),
+            ...modules.map(({ number }) => new Option(number === 1 ? "1 · Module 1" : `${number} · Modules 1–${number}`, String(number))));
+        if (existing?.topics.length && !existing.module_count) examModules.add(new Option("Keep saved topics", "manual"));
+        examModules.value = existing?.module_count ? String(existing.module_count) : existing?.topics.length ? "manual" : "";
+        field.hidden = examModules.disabled = false;
+        updateSyllabusInfo();
+    } catch {
+        if (current !== syllabusRequest) return;
+        syllabusState = "error";
+        info.textContent = "Couldn’t check the syllabus. Try again before saving an exam date.";
+        $("retry-syllabus").hidden = false;
+    } finally {
+        if (current === syllabusRequest) {
+            if (syllabusState === "loading") syllabusState = null;
+            controls();
+        }
+    }
+}
+
 function updateExamFields() {
     const course = selectedExamCourse();
     const subject = examCourseMatch(course);
@@ -647,7 +728,7 @@ function updateExamFields() {
     examsForm.querySelector('button[type="submit"]').textContent = subject?.exam_date ? "Save exam" : "Add exam";
     notice(conflict ? `${subject.code} is already assigned to ${subject.name}. Correct it in Subjects before adding this exam.` : "",
         Boolean(conflict), "exams-status");
-    controls();
+    loadExamSyllabus();
 }
 
 function populateExams() {
@@ -685,8 +766,9 @@ function readSettings() {
     const fields = settings.elements;
     const subjects = Array.from($("settings-subjects").children, (group) => {
         const value = (name) => group.querySelector('[name="' + name + '"]').value.trim();
+        const subject = plan.settings.subjects.find((item) => item.id === group.dataset.subject);
         return { id: group.dataset.subject, name: value("name"), code: value("code"),
-            exam_date: plan.settings.subjects.find((subject) => subject.id === group.dataset.subject)?.exam_date,
+            exam_date: subject?.exam_date, module_count: subject?.module_count,
             topics: value("topics").split(/\r?\n/).map((topic) => topic.trim()).filter(Boolean) };
     });
     const retained = new Set(Array.from($("active-constraints").children, (item) => item.dataset.constraint));
@@ -840,6 +922,13 @@ $("open-settings").addEventListener("click", () => openSettings("subjects"));
 $("open-exams").addEventListener("click", () => openSettings("exams"));
 $("exams-add-subject").addEventListener("click", () => openSettings("subjects"));
 examSubject.addEventListener("change", updateExamFields);
+examsForm.elements.code.addEventListener("change", loadExamSyllabus);
+examModules.addEventListener("change", updateSyllabusInfo);
+examDate.addEventListener("input", () => {
+    updateSyllabusInfo();
+    controls();
+});
+$("retry-syllabus").addEventListener("click", loadExamSyllabus);
 $("close-settings").addEventListener("click", () => settingsDialog.close());
 $("retry-settings").addEventListener("click", loadPlan);
 $("add-session").addEventListener("click", () => openSession(null, key(selected),
@@ -865,7 +954,7 @@ settings.addEventListener("submit", async (event) => {
 });
 examsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!plan || examDate.disabled) return;
+    if (!plan || examDate.disabled || (examDate.value && syllabusState)) return;
     const course = selectedExamCourse();
     const code = examsForm.elements.code.value.trim().toUpperCase();
     if (!code) {
@@ -873,19 +962,25 @@ examsForm.addEventListener("submit", async (event) => {
         return;
     }
     const date = examDate.value || null;
+    if (date && code !== syllabusCheckedCode) {
+        loadExamSyllabus();
+        return;
+    }
     const existing = examCourseMatch(course, code);
     if (examCodeConflict(existing, course)) {
         notice(`${code} is already assigned to ${existing.name}. Correct it in Subjects before adding this exam.`, true, "exams-status");
         return;
     }
-    if (existing && (existing.exam_date || null) === date) {
+    const moduleCount = examModules.disabled ? existing?.module_count : Number(examModules.value) || undefined;
+    if (existing && (existing.exam_date || null) === date && existing.module_count === moduleCount) {
         settingsDialog.close();
         return;
     }
     const subjects = existing
-        ? plan.settings.subjects.map((subject) => subject === existing ? { ...subject, exam_date: date } : subject)
-        : [...plan.settings.subjects, { code, name: course.name || code, exam_date: date, topics: [] }];
-    const message = date ? (existing ? "Exam saved." : "Exam added. Add topics in Subjects to generate study sessions.")
+        ? plan.settings.subjects.map((subject) => subject === existing ? { ...subject, exam_date: date, module_count: moduleCount } : subject)
+        : [...plan.settings.subjects, { code, name: course.name || code, exam_date: date, module_count: moduleCount, topics: [] }];
+    const message = date ? (moduleCount ? "Exam saved and study plan built from the selected syllabus modules."
+        : existing?.topics.length ? "Exam saved." : "Exam saved. Add topics in Subjects to generate study sessions.")
         : "Exam removed.";
     if (await save("", "PUT", { settings: { ...plan.settings, subjects } }, message, "exams-status")) {
         settingsDialog.close();

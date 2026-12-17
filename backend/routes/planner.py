@@ -11,6 +11,7 @@ from coach import interpret, interpret_locally, propose_adjustment
 from planner import (DEFAULT_SETTINGS, build_schedule, calendar_task, timed_tasks,
                      validate_placement, validate_settings)
 from routes.auth import _get_user_from_bearer, _require_supabase, _value
+from syllabus import syllabus_summary
 
 
 planner_bp = Blueprint("planner", __name__)
@@ -158,6 +159,7 @@ def _profile_electives(user_id, semester):
 
 @planner_bp.route("", methods=["GET", "PUT"])
 @planner_bp.route("/electives/<int:semester>", methods=["GET", "PUT"])
+@planner_bp.get("/syllabus/<course_code>")
 @planner_bp.post("/replan")
 @planner_bp.patch("/tasks/<task_id>")
 @planner_bp.delete("/tasks/<task_id>")
@@ -166,7 +168,7 @@ def _profile_electives(user_id, semester):
 @planner_bp.post("/proposal")
 @planner_bp.post("/proposal/accept")
 @planner_bp.post("/proposal/reject")
-def study_plan(task_id=None, semester=None):
+def study_plan(task_id=None, semester=None, course_code=None):
     if not request.headers.get("Authorization", "").startswith("Bearer "):
         return _error("Sign in to use your study planner.", 401)
     if config_error := _require_supabase():
@@ -184,6 +186,8 @@ def study_plan(task_id=None, semester=None):
     if not user_id:
         return _error("Sign in to use your study planner.", 401)
     try:
+        if course_code is not None:
+            return jsonify(syllabus_summary(course_code))
         if semester is not None:
             return _profile_electives(user_id, semester)
         if request.method == "GET":

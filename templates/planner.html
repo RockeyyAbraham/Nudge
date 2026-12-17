@@ -147,6 +147,11 @@
                 <label>Course code <input name="code" type="text" maxlength="12" readonly></label>
                 <label>Exam date <input name="exam_date" type="date" disabled></label>
             </div>
+            <label id="exam-modules-field" hidden><span id="exam-modules-label">Modules to cover</span>
+                <select name="module_count" aria-labelledby="exam-modules-label" aria-describedby="exam-syllabus-info" disabled></select>
+            </label>
+            <p id="exam-syllabus-info" class="planner-help" role="status" hidden></p>
+            <button type="button" id="retry-syllabus" hidden>Retry syllabus lookup</button>
             <p id="exam-date-hint" hidden>Clear the exam date to remove it from the calendar.</p>
             <p class="planner-status" id="exams-status" role="alert" hidden></p>
             <footer class="exam-actions">
@@ -193,6 +198,7 @@
                 <label>Code <input name="code" maxlength="12" placeholder="DBMS" required></label>
             </div>
             <label>Topics for automatic scheduling, one per line <textarea name="topics" rows="3"></textarea></label>
+            <p class="planner-help subject-syllabus-hint" hidden>Change the syllabus modules by editing this exam.</p>
             <button type="button" class="remove-subject">Remove subject</button>
         </fieldset>
     </template>

@@ -120,6 +120,42 @@ class PlannerApiTests(unittest.TestCase):
         self.assertTrue(scheduled.json["tasks"])
         self.assertTrue(all(task["date"] < exam for task in scheduled.json["tasks"]))
 
+    def test_selected_syllabus_modules_generate_only_their_study_sessions(self):
+        today = datetime.now(timezone.utc).date()
+        exam = (today + timedelta(days=30)).isoformat()
+        syllabus = self.call("GET", "/syllabus/PCCST601")
+        self.assertEqual(syllabus.status_code, 200)
+        self.assertEqual(syllabus.json["modules"][:2], [
+            {"number": 1, "pages": [213]}, {"number": 2, "pages": [213]},
+        ])
+        self.assertEqual(self.call("GET", "/syllabus/PCCSL607").json["modules"], [])
+        settings = {"daily_minutes": 180, "revision_percent": 20, "subjects": [{
+            "name": "Compiler Design", "code": "PCCST601", "exam_date": exam,
+            "module_count": 2, "topics": ["Unverified topic supplied by the client"],
+        }]}
+        created = self.call("PUT", version=0, today=today.isoformat(), settings=settings)
+        self.assertEqual(created.status_code, 200, created.get_data(as_text=True))
+        plan = created.json
+        subject = plan["settings"]["subjects"][0]
+        self.assertEqual(subject["module_count"], 2)
+        self.assertTrue(any("Lex" in topic for topic in subject["topics"]))
+        self.assertTrue(any("LL(1)" in topic for topic in subject["topics"]))
+        self.assertEqual({topic[:2] for topic in subject["topics"]}, {"M1", "M2"})
+        self.assertEqual({task["topic"] for task in plan["tasks"]}, set(subject["topics"]))
+        self.assertTrue(all(task["date"] < exam for task in plan["tasks"]))
+
+        first = plan["tasks"][0]
+        completed = self.call("PATCH", f"/tasks/{first['id']}", version=plan["version"], completed=True).json
+        subject["module_count"] = 3
+        expanded = self.call("PUT", version=completed["version"], today=today.isoformat(),
+                             settings=plan["settings"])
+        self.assertEqual(expanded.status_code, 200)
+        self.assertTrue(any(task["topic"].startswith("M3") for task in expanded.json["tasks"]))
+        self.assertTrue(any(task["id"] == first["id"] and task["completed"] for task in expanded.json["tasks"]))
+        subject["module_count"] = 5
+        self.assertEqual(self.call("PUT", version=expanded.json["version"], today=today.isoformat(),
+                                   settings=plan["settings"]).status_code, 400)
+
     def test_timed_sessions_unavailability_and_undo(self):
         today = datetime.now(timezone.utc).date()
         tomorrow = (today + timedelta(days=1)).isoformat()

@@ -2,6 +2,8 @@ from collections import defaultdict, deque
 from datetime import date, timedelta
 from uuid import UUID, uuid4
 
+from syllabus import syllabus_topics
+
 
 DEFAULT_SETTINGS = {"daily_minutes": 210, "revision_percent": 20, "subjects": []}
 STUDY_MINUTES = 60
@@ -50,7 +52,12 @@ def validate_settings(data, today):
         ids.add(subject_id)
         codes.add(code)
 
-        topics = subject.get("topics")
+        module_count = subject.get("module_count")
+        if module_count is not None:
+            module_count = _integer(module_count, 1, 4, "Modules to cover")
+            topics = syllabus_topics(code, module_count)
+        else:
+            topics = subject.get("topics")
         if not isinstance(topics, list) or len(topics) > 60:
             raise ValueError(f"Add up to 60 topics for {name}.")
         topics = [_required_text(topic, 120, "Topic") for topic in topics]
@@ -60,6 +67,8 @@ def validate_settings(data, today):
             "id": subject_id, "name": name, "code": code,
             "exam_date": exam.isoformat() if exam else None, "topics": topics,
         })
+        if module_count is not None:
+            normalized[-1]["module_count"] = module_count
 
     start = data.get("preferred_start")
     if start is not None:
