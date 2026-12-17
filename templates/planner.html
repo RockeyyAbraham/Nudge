@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&amp;family=Inter+Tight:wght@400;500;600;700;800&amp;family=Material+Symbols+Outlined&amp;display=swap">
     <link rel="stylesheet" href="/assets/vivid/theme.css">
     <link rel="stylesheet" href="/css/planner.css">
+    <script src="/js/profile-curriculum.js" defer></script>
     <script src="/js/planner.js" defer></script>
 </head>
 <body class="vivid-body planner-page">
@@ -137,11 +138,20 @@
             <footer><button type="submit" class="primary">Save subjects</button></footer>
         </form>
         <form id="exams-form" hidden>
-            <p id="exams-empty" class="planner-status" hidden>Add a subject before setting its exam date.</p>
-            <button type="button" id="exams-add-subject" hidden>Add a subject</button>
-            <div id="exam-date-fields"></div>
+            <label>Subject
+                <select name="subject" aria-describedby="exam-course-source" required></select>
+            </label>
+            <p id="exam-course-source" class="planner-status" role="status"></p>
+            <div class="field-grid">
+                <label>Course code <input name="code" type="text" readonly></label>
+                <label>Exam date <input name="exam_date" type="date" disabled></label>
+            </div>
+            <p id="exam-date-hint" hidden>Clear the exam date to remove it from the calendar.</p>
             <p class="planner-status" id="exams-status" role="alert" hidden></p>
-            <footer id="exams-footer"><button type="submit" class="primary">Save exam dates</button></footer>
+            <footer class="exam-actions">
+                <button type="button" id="exams-add-subject">Manage subjects</button>
+                <button type="submit" class="primary" disabled>Add exam</button>
+            </footer>
         </form>
         <a id="settings-signin" href="/login.html" hidden>Sign in</a>
     </dialog>
@@ -181,7 +191,7 @@
                 <label>Subject name <input name="name" maxlength="80" required></label>
                 <label>Code <input name="code" maxlength="12" placeholder="DBMS" required></label>
             </div>
-            <label>Topics, one per line <textarea name="topics" rows="3" required></textarea></label>
+            <label>Topics for automatic scheduling, one per line <textarea name="topics" rows="3"></textarea></label>
             <button type="button" class="remove-subject">Remove subject</button>
         </fieldset>
     </template>

@@ -218,12 +218,9 @@
 .planner-dialog footer { margin-top: 14px; justify-content: end; }
 .planner-dialog h2 { font-size: 19px; }
 #settings-load, #settings-form, #exams-form { margin-top: 12px; }
-#exam-date-fields label {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(125px, 155px);
-  align-items: center; gap: 10px; padding: 6px 0;
-}
-#exam-date-fields input { width: 100%; }
-#exams-empty { margin-bottom: 8px; }
+#exam-course-source, #exam-date-hint { color: var(--muted); font-size: 12px; }
+#exams-form input[readonly] { color: var(--muted); }
+.planner-dialog .exam-actions { justify-content: space-between; }
 #retry-settings, #settings-signin { margin-top: 8px; }
 #settings-signin { display: inline-block; color: var(--blue); text-decoration: underline; }
 .planner-dialog label { display: grid; gap: 4px; min-width: 0; margin: 8px 0; color: #d5d8df; font-size: 13px; }
@@ -260,5 +257,6 @@
 }
 @media (max-width: 430px) {
   .planner-page .month-day { padding-inline: 3px; }
+  .month-day .study-summary { padding-inline: 2px; font-size: 9px; overflow-wrap: anywhere; }
   .month-day .study-duration { display: none; }
 }

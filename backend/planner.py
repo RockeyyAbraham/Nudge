@@ -51,8 +51,8 @@ def validate_settings(data, today):
         codes.add(code)
 
         topics = subject.get("topics")
-        if not isinstance(topics, list) or not 1 <= len(topics) <= 60:
-            raise ValueError(f"Add between 1 and 60 topics for {name}.")
+        if not isinstance(topics, list) or len(topics) > 60:
+            raise ValueError(f"Add up to 60 topics for {name}.")
         topics = [_required_text(topic, 120, "Topic") for topic in topics]
         if len({topic.casefold() for topic in topics}) != len(topics):
             raise ValueError(f"Use each topic name only once in {name}.")
@@ -103,7 +103,7 @@ def build_schedule(settings, existing_tasks, today, constraints=None, minute=0, 
     unscheduled = []
     revision_percent = settings["revision_percent"]
     priority = intent.get("subject_id") if intent.get("action") == "prioritize" else None
-    subjects = sorted((subject for subject in settings["subjects"] if subject["exam_date"]), key=lambda subject: (
+    subjects = sorted((subject for subject in settings["subjects"] if subject["exam_date"] and subject["topics"]), key=lambda subject: (
         subject["id"] != priority, subject["exam_date"]))
     revision_work = []
 

@@ -82,6 +82,25 @@ class PlannerApiTests(unittest.TestCase):
         self.assertTrue(any(task["kind"] == "Study" for task in updated.json["tasks"]))
         self.assertTrue(all(task["date"] < exam for task in updated.json["tasks"]))
 
+    def test_exam_only_course_is_saved_and_can_be_scheduled_after_adding_topics(self):
+        today = datetime.now(timezone.utc).date()
+        exam = (today + timedelta(days=6)).isoformat()
+        response = self.call("PUT", version=0, today=today.isoformat(), settings={
+            "daily_minutes": 120, "revision_percent": 20,
+            "subjects": [{"name": "Compiler Design", "code": "PCCST601", "exam_date": exam, "topics": []}],
+        })
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        plan = self.call("GET").json
+        self.assertEqual(plan["tasks"], [])
+        self.assertEqual(plan["unscheduled"], [])
+        subject = plan["settings"]["subjects"][0]
+        self.assertEqual(subject["exam_date"], exam)
+        subject["topics"] = ["Lexical analysis"]
+        scheduled = self.call("PUT", version=plan["version"], today=today.isoformat(), settings=plan["settings"])
+        self.assertEqual(scheduled.status_code, 200)
+        self.assertTrue(scheduled.json["tasks"])
+        self.assertTrue(all(task["date"] < exam for task in scheduled.json["tasks"]))
+
     def test_timed_sessions_unavailability_and_undo(self):
         today = datetime.now(timezone.utc).date()
         tomorrow = (today + timedelta(days=1)).isoformat()

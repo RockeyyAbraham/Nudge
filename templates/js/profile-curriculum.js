@@ -1,16 +1,26 @@
 // KTU 2024 Computer Science and Engineering (Group A).
 // Programme elective options come from the university syllabus. College offerings
 // depend on the student's college and batch, which the current profile does not record.
+const scienceRotation = ["GAPHT121 / GXCYT122", "Physics or Chemistry for Information Science", [
+    ["GAPHT121", "Physics for Information Science"], ["GXCYT122", "Chemistry for Information Science"],
+]];
+const wellnessRotation = ["UCHWT127 / UCHUT128", "Health and Wellness or Life Skills and Professional Communication", [
+    ["UCHWT127", "Health and Wellness"], ["UCHUT128", "Life Skills and Professional Communication"],
+]];
+const economicsRotation = ["UCHUT346 / UCHUT347", "Economics for Engineers or Engineering Ethics and Sustainable Development", [
+    ["UCHUT346", "Economics for Engineers"], ["UCHUT347", "Engineering Ethics and Sustainable Development"],
+]];
+
 const profileCurriculum = {
     1: {
         required: [
             ["GAMAT101", "Mathematics for Information Science 1"],
-            ["GAPHT121 / GXCYT122", "Physics or Chemistry for Information Science"],
+            scienceRotation,
             ["GMEST103", "Engineering Graphics and Computer Aided Drawing"],
             ["GXEST104", "Introduction to Electrical and Electronics Engineering"],
             ["UCEST105", "Algorithmic Thinking with Python"],
             ["GXESL106", "Basic Electrical and Electronics Engineering Workshop"],
-            ["UCHWT127 / UCHUT128", "Health and Wellness or Life Skills and Professional Communication"],
+            wellnessRotation,
             ["UCSEM129", "Digital 101 (NASSCOM)"],
         ],
         note: "Check your college’s S1/S2 rotation for shared courses. Digital 101 can be taken in either semester.",
@@ -18,12 +28,12 @@ const profileCurriculum = {
     2: {
         required: [
             ["GAMAT201", "Mathematics for Information Science 2"],
-            ["GAPHT121 / GXCYT122", "Physics or Chemistry for Information Science"],
+            scienceRotation,
             ["GXEST203", "Foundations of Computing: From Hardware Essentials to Web Design"],
             ["GXEST204", "Programming in C"],
             ["PCCST205", "Discrete Mathematics"],
             ["UCEST206", "Engineering Entrepreneurship and IPR"],
-            ["UCHWT127 / UCHUT128", "Health and Wellness or Life Skills and Professional Communication"],
+            wellnessRotation,
             ["GXESL208", "IT Workshop"],
             ["UCSEM129", "Digital 101 (NASSCOM)"],
         ],
@@ -36,7 +46,7 @@ const profileCurriculum = {
             ["PCCST303", "Data Structures and Algorithms"],
             ["PBCST304", "Object Oriented Programming"],
             ["GAEST305", "Digital Electronics and Logic Design"],
-            ["UCHUT346 / UCHUT347", "Economics for Engineers or Engineering Ethics and Sustainable Development"],
+            economicsRotation,
             ["PCCSL307", "Data Structures Lab"],
             ["PCCSL308", "Digital Lab"],
         ],
@@ -48,7 +58,7 @@ const profileCurriculum = {
             ["PCCST402", "Database Management Systems"],
             ["PCCST403", "Operating Systems"],
             ["PBCST404", "Computer Organization and Architecture"],
-            ["UCHUT346 / UCHUT347", "Economics for Engineers or Engineering Ethics and Sustainable Development"],
+            economicsRotation,
             ["PCCSL407", "Operating Systems Lab"],
             ["PCCSL408", "DBMS Lab"],
         ],
@@ -81,14 +91,18 @@ const profileCurriculum = {
     7: {
         required: [
             ["PCCSS705", "Seminar"],
-            ["PCCSP706 / PCCSI706", "Major Project or Internship"],
+            ["PCCSP706 / PCCSI706", "Major Project or Internship", [
+                ["PCCSP706", "Major Project"], ["PCCSI706", "Internship"],
+            ]],
         ],
         slots: ["PE-4", "PE-5", "OE/ILE-2", "UE"],
     },
     8: {
         required: [
             ["UEHUT803 / UEHUM803", "Organizational Behavior and Business Communication"],
-            ["PCCSP806 / PCCSI806 / PCCSJ806", "Major Project, Internship, or Major Project Phase II"],
+            ["PCCSP806 / PCCSI806 / PCCSJ806", "Major Project, Internship, or Major Project Phase II", [
+                ["PCCSP806", "Major Project"], ["PCCSI806", "Internship"], ["PCCSJ806", "Major Project Phase II"],
+            ]],
         ],
         slots: ["PE-6", "OE/ILE-3"],
     },
