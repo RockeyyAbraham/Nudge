@@ -265,4 +265,8 @@
   .planner-page .month-day { padding-inline: 3px; }
   .month-day .study-summary { padding-inline: 2px; font-size: 9px; overflow-wrap: anywhere; }
   .month-day .study-duration { display: none; }
+  .month-cell .exam-cards { padding-inline: 2px; }
+  .planner-page .month-cell .exam-card { padding-inline: 3px; border-left-width: 2px; }
+  .month-cell .exam-card-meta { min-width: 0; }
+  .month-cell .exam-type { overflow-wrap: anywhere; }
 }
