@@ -198,7 +198,10 @@ function calendarDay(day, tasks, month = false) {
             card.dataset.examSubject = exam.id;
             card.setAttribute("aria-label", `Edit ${exam.name} exam on ${fullDate.format(day)}`);
             card.title = `${exam.name} exam`;
-            card.append(el("span", "Exam", "exam-type"), el("strong", exam.code));
+            const meta = el("span", undefined, "exam-card-meta");
+            meta.append(el("span", "Exam", "exam-type"));
+            if (exam.name !== exam.code) meta.append(el("span", exam.code, "exam-code"));
+            card.append(meta, el("strong", exam.name));
             cards.append(card);
         }
         cell.append(cards);
@@ -311,7 +314,7 @@ function controls() {
     $("replan").disabled = disabled || !plan.settings.subjects.length;
     $("undo").disabled = disabled || !plan.can_undo;
     for (const target of [form, settings, agent]) target.querySelector('button[type="submit"]').disabled = disabled;
-    examsForm.querySelector('button[type="submit"]').disabled = disabled || !examSubject.value;
+    examsForm.querySelector('button[type="submit"]').disabled = disabled || examDate.disabled;
     $("agent-suggestions").querySelectorAll("button").forEach((button) => { button.disabled = disabled; });
 }
 
@@ -567,7 +570,7 @@ function populateSettings() {
     return subjects.length ? $("add-subject") : appendSubject().querySelector("input");
 }
 
-async function populateSemesterCourses(group, subjects) {
+async function populateSemesterCourses(placeholder) {
     const source = $("exam-course-source");
     source.textContent = "Loading courses from your Profile…";
     try {
@@ -576,61 +579,90 @@ async function populateSemesterCourses(group, subjects) {
         });
         if (!response.ok) throw new Error("Profile unavailable.");
         const { profile } = await response.json();
-        if (!group.isConnected) return;
+        if (!placeholder.isConnected) return;
         const semester = profile?.semester;
         const curriculum = typeof profileCurriculum === "undefined" ? null : profileCurriculum[semester];
         if (!curriculum) {
             source.textContent = semester ? "Course list unavailable for your semester." : "Save a semester in Profile to see its courses.";
             return;
         }
-        const existing = new Set(subjects.map((subject) => subject.code));
-        const courses = curriculum.required.flatMap(([codes, name, choices]) =>
+        const required = curriculum.required.flatMap(([codes, name, choices]) =>
             choices || codes.split(" / ").map((code) => [code, name]));
-        for (const [code, name] of courses) {
-            if (existing.has(code)) continue;
-            const option = new Option(name, code);
-            option.dataset.courseName = name;
-            option.disabled = subjects.length >= 12;
-            group.append(option);
+        const options = new Map(required.map(([code, name]) => [code, { code, name }]));
+        let message = `Semester ${semester} courses from your Profile.`;
+        if (curriculum.slots?.length) {
+            try {
+                const { electives } = await request(`/electives/${semester}`);
+                for (const [slot, course] of Object.entries(electives)) {
+                    if (!curriculum.slots.includes(slot)) continue;
+                    const value = course.code || `elective:${slot}`;
+                    if (!options.has(value)) options.set(value, course);
+                }
+            } catch {
+                message = `Semester ${semester} required courses. Confirmed electives couldn’t load.`;
+            }
         }
-        group.label = `Semester ${semester} · KTU CSE`;
-        group.hidden = !group.children.length;
-        source.textContent = subjects.length >= 12 ? "Your Planner already has 12 subjects."
-            : `Showing required courses from Semester ${semester} in your Profile.`;
+        if (!placeholder.isConnected) return;
+        for (const [value, { code, name }] of options) {
+            const option = new Option(name || code, value);
+            Object.assign(option.dataset, { code, name });
+            examSubject.append(option);
+        }
+        source.textContent = message;
     } catch {
-        if (group.isConnected) source.textContent = "Couldn’t load Profile courses. You can still use your Planner subjects.";
+        if (placeholder.isConnected) source.textContent = "Couldn’t load your semester courses from Profile.";
     }
 }
 
+function selectedExamCourse() {
+    if (focusedExam) return plan.settings.subjects.find((item) => item.id === focusedExam);
+    if (!examSubject.value) return null;
+    return examSubject.selectedOptions[0].dataset;
+}
+
+function examCourseMatch(course, code = course?.code) {
+    if (!course) return null;
+    return plan.settings.subjects.find((item) => code ? item.code === code :
+        item.name.toLowerCase() === course.name.toLowerCase());
+}
+
+function examCodeConflict(subject, course) {
+    return subject && course.name && subject.name.toLowerCase() !== course.name.toLowerCase()
+        && subject.name !== subject.code;
+}
+
 function updateExamFields() {
-    const subject = plan.settings.subjects.find((item) => item.code === examSubject.value);
-    examsForm.elements.code.value = examSubject.value;
-    examDate.disabled = !examSubject.value;
+    const course = selectedExamCourse();
+    const subject = examCourseMatch(course);
+    const code = subject?.code || course?.code || "";
+    const codeField = examsForm.elements.code;
+    codeField.value = code;
+    codeField.readOnly = !course || Boolean(code);
+    codeField.required = Boolean(course);
+    const conflict = examCodeConflict(subject, course);
+    examDate.disabled = !course || Boolean(conflict);
     examDate.required = !subject?.exam_date;
-    examDate.value = subject?.exam_date || "";
+    examDate.value = conflict ? "" : subject?.exam_date || "";
     $("exam-date-hint").hidden = !subject?.exam_date;
     examsForm.querySelector('button[type="submit"]').textContent = subject?.exam_date ? "Save exam" : "Add exam";
-    notice("", false, "exams-status");
+    notice(conflict ? `${subject.code} is already assigned to ${subject.name}. Correct it in Subjects before adding this exam.` : "",
+        Boolean(conflict), "exams-status");
     controls();
 }
 
 function populateExams() {
-    const subjects = plan.settings.subjects;
-    examSubject.replaceChildren(new Option("Select a subject", ""));
-    if (subjects.length) {
-        const group = el("optgroup");
-        group.label = "Your Planner subjects";
-        group.append(...subjects.map((subject) => new Option(subject.name, subject.code)));
-        examSubject.append(group);
-    }
-    const semesterGroup = el("optgroup");
-    semesterGroup.hidden = true;
-    examSubject.append(semesterGroup);
-    populateSemesterCourses(semesterGroup, subjects);
+    const editingSubject = focusedExam && plan.settings.subjects.find((subject) => subject.id === focusedExam);
+    const editing = Boolean(editingSubject);
+    $("exam-subject-choice").hidden = examSubject.disabled = editing;
+    $("exam-course-source").hidden = editing;
+    $("exam-edit-subject").hidden = !editing;
+    $("exam-edit-subject").textContent = editingSubject?.name || "";
+    const placeholder = new Option("Select a subject", "");
+    examSubject.replaceChildren(placeholder);
+    if (!editing) populateSemesterCourses(placeholder);
     examDate.max = key(shift(new Date(), 365));
-    examSubject.value = subjects.find((subject) => subject.id === focusedExam)?.code || "";
     updateExamFields();
-    return focusedExam ? examDate : examSubject;
+    return editing ? examDate : examSubject;
 }
 
 function populatePlanEditor() {
@@ -833,17 +865,26 @@ settings.addEventListener("submit", async (event) => {
 });
 examsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!plan || !examSubject.value) return;
-    const code = examSubject.value;
+    if (!plan || examDate.disabled) return;
+    const course = selectedExamCourse();
+    const code = examsForm.elements.code.value.trim().toUpperCase();
+    if (!code) {
+        notice("Enter the registered course code.", true, "exams-status");
+        return;
+    }
     const date = examDate.value || null;
-    const existing = plan.settings.subjects.find((subject) => subject.code === code);
+    const existing = examCourseMatch(course, code);
+    if (examCodeConflict(existing, course)) {
+        notice(`${code} is already assigned to ${existing.name}. Correct it in Subjects before adding this exam.`, true, "exams-status");
+        return;
+    }
     if (existing && (existing.exam_date || null) === date) {
         settingsDialog.close();
         return;
     }
     const subjects = existing
         ? plan.settings.subjects.map((subject) => subject === existing ? { ...subject, exam_date: date } : subject)
-        : [...plan.settings.subjects, { code, name: examSubject.selectedOptions[0].dataset.courseName, exam_date: date, topics: [] }];
+        : [...plan.settings.subjects, { code, name: course.name || code, exam_date: date, topics: [] }];
     const message = date ? (existing ? "Exam saved." : "Exam added. Add topics in Subjects to generate study sessions.")
         : "Exam removed.";
     if (await save("", "PUT", { settings: { ...plan.settings, subjects } }, message, "exams-status")) {

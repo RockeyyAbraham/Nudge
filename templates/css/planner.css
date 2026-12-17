@@ -112,13 +112,18 @@
 .month-cell:has(.exam-cards) .month-day strong { color: #ff9aab; }
 .exam-cards { display: grid; gap: 4px; padding: 0 5px 6px; }
 .planner-page .exam-card {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
+  display: grid; gap: 2px;
   width: 100%; min-width: 0; min-height: 27px; padding: 4px 6px;
   background: #4a222c; border: 1px solid #a65163; border-left: 3px solid #ff8096; color: #ffe5ea;
   text-align: left; font-size: 11px; line-height: 1.25;
 }
-.exam-card strong { overflow-wrap: anywhere; }
+.exam-card strong {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.exam-card-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 5px; }
 .exam-type { color: #ffb2bf; font-size: 9px; font-weight: 750; text-transform: uppercase; }
+.exam-code { color: #ffcad3; font-size: 10px; overflow-wrap: anywhere; }
 .time-body { position: relative; }
 .time-axis, .time-lane { position: relative; height: calc(var(--hour) * 24); border-right: 1px solid var(--line); }
 .time-axis { background: #1c1d20; }
@@ -219,6 +224,7 @@
 .planner-dialog h2 { font-size: 19px; }
 #settings-load, #settings-form, #exams-form { margin-top: 12px; }
 #exam-course-source, #exam-date-hint { color: var(--muted); font-size: 12px; }
+#exam-edit-subject { font-weight: 700; }
 #exams-form input[readonly] { color: var(--muted); }
 .planner-dialog .exam-actions { justify-content: space-between; }
 #retry-settings, #settings-signin { margin-top: 8px; }

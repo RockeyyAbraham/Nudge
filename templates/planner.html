@@ -138,12 +138,13 @@
             <footer><button type="submit" class="primary">Save subjects</button></footer>
         </form>
         <form id="exams-form" hidden>
-            <label>Subject
+            <label id="exam-subject-choice">Subject
                 <select name="subject" aria-describedby="exam-course-source" required></select>
             </label>
+            <p id="exam-edit-subject" hidden></p>
             <p id="exam-course-source" class="planner-status" role="status"></p>
             <div class="field-grid">
-                <label>Course code <input name="code" type="text" readonly></label>
+                <label>Course code <input name="code" type="text" maxlength="12" readonly></label>
                 <label>Exam date <input name="exam_date" type="date" disabled></label>
             </div>
             <p id="exam-date-hint" hidden>Clear the exam date to remove it from the calendar.</p>
