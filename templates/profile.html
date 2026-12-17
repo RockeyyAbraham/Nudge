@@ -258,6 +258,9 @@
         text-overflow: ellipsis;
     }
 
+    #subject-electives [hidden] { display: none !important; }
+    #confirm-electives:disabled { opacity: 0.45; cursor: not-allowed; }
+
     .elective-chevron {
         position: absolute;
         top: 50%;
@@ -545,8 +548,11 @@
             <section id="subject-electives" class="border-t border-white/10 mt-4 pt-4" aria-labelledby="electives-title" hidden>
                 <h3 id="electives-title" class="field-label">Electives</h3>
                 <p id="electives-status" class="text-xs text-on-surface-variant mb-1">College offerings unconfirmed</p>
-                <p class="text-xs text-on-surface-variant mb-4">Use your college’s registration list. Choices are drafts for this visit.</p>
-                <div id="elective-slots" class="grid gap-4"></div>
+                <p class="text-xs text-on-surface-variant mb-4">Confirm your registered courses to add them to the Planner’s Exams list.</p>
+                <fieldset id="elective-slots" class="grid gap-4" aria-label="Elective choices"></fieldset>
+                <p id="elective-feedback" class="mt-3 text-xs text-on-surface-variant" role="status" hidden></p>
+                <button type="button" id="confirm-electives" class="vivid-btn is-brand is-md mt-4">Confirm electives</button>
+                <button type="button" id="retry-electives" class="vivid-btn is-neutral is-md mt-4" hidden>Retry</button>
             </section>
             <template id="elective-slot-template">
                 <div class="field-row">
@@ -558,9 +564,13 @@
                         </select>
                         <span class="elective-chevron" aria-hidden="true"></span>
                     </div>
-                    <div class="mt-2" hidden>
-                        <label class="field-label">Registered course code or name</label>
-                        <input type="text" class="vivid-input detail-input" maxlength="120">
+                    <div class="mt-2" data-manual-course hidden>
+                        <label class="field-label">Registered course name
+                            <input type="text" name="registered-name" class="vivid-input detail-input" maxlength="80">
+                        </label>
+                        <label class="field-label">Registered course code
+                            <input type="text" name="registered-code" class="vivid-input detail-input" maxlength="12">
+                        </label>
                     </div>
                 </div>
             </template>
@@ -638,8 +648,64 @@
 
     // Drafts survive semester switching while this page is open.
     const electiveDrafts = new Map();
+    const electiveLoads = new Map();
     const renderedElectives = document.getElementById("elective-slots");
     const electiveTemplate = document.getElementById("elective-slot-template");
+    const electiveFeedback = document.getElementById("elective-feedback");
+    const confirmElectives = document.getElementById("confirm-electives");
+    const retryElectives = document.getElementById("retry-electives");
+    let savingElectives;
+
+    const electiveId = (semester, slot) => `elective-${semester}-${slot.replace("/", "-").toLowerCase()}`;
+
+    const electiveRequest = async (semester, electives) => {
+        const headers = { Authorization: `Bearer ${sessionToken}` };
+        const options = { headers };
+        if (electives) {
+            headers["Content-Type"] = "application/json";
+            options.method = "PUT";
+            options.body = JSON.stringify({ electives });
+        }
+        const response = await fetch(`/api/planner/electives/${semester}`, options);
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.message || "Couldn’t load or save electives.");
+        return result.electives;
+    };
+
+    const electiveMessage = (message) => {
+        electiveFeedback.textContent = message;
+        electiveFeedback.hidden = !message;
+    };
+
+    const updateElectiveControls = (semester) => {
+        const status = electiveLoads.get(semester);
+        const isSavedSemester = semester === String(lastCommitted.semester);
+        renderedElectives.disabled = savingElectives === semester;
+        confirmElectives.disabled = status !== "ready" || !isSavedSemester || Boolean(savingElectives);
+        retryElectives.hidden = status !== "failed";
+        electiveMessage(status === "loading" ? "Loading confirmed electives…"
+            : status === "failed" ? "Couldn’t load confirmed electives. Try again."
+            : !isSavedSemester ? "Save this semester in Profile Details before confirming electives." : "");
+    };
+
+    const loadElectives = async (semester) => {
+        electiveLoads.set(semester, "loading");
+        updateElectiveControls(semester);
+        try {
+            const choices = await electiveRequest(semester);
+            for (const [slot, { code, name }] of Object.entries(choices)) {
+                const id = electiveId(semester, slot);
+                if (electiveDrafts.has(id)) continue;
+                const suggestion = programmeElectiveCatalog[slot]?.some(([catalogCode, catalogName]) =>
+                    catalogCode === code && catalogName === name);
+                electiveDrafts.set(id, { course: suggestion ? code : "manual", code, name });
+            }
+            electiveLoads.set(semester, "ready");
+        } catch {
+            electiveLoads.set(semester, "failed");
+        }
+        if (semesterInput.value === semester) renderSubjects();
+    };
 
     const renderSubjects = () => {
         const semester = semesterInput.value;
@@ -667,18 +733,18 @@
         document.getElementById("subject-electives").hidden = !slots.length;
         renderedElectives.replaceChildren(...slots.map((slot) => {
             const field = electiveTemplate.content.firstElementChild.cloneNode(true);
-            const [label, manualLabel] = field.querySelectorAll("label");
+            const label = field.querySelector("label");
             const select = field.querySelector("select");
-            const input = field.querySelector("input");
-            const manualEntry = input.parentElement;
-            const id = `elective-${semester}-${slot.replace("/", "-").toLowerCase()}`;
+            const nameInput = field.querySelector('[name="registered-name"]');
+            const codeInput = field.querySelector('[name="registered-code"]');
+            const manualEntry = field.querySelector("[data-manual-course]");
+            const id = electiveId(semester, slot);
             const [type, number] = slot.split("-");
             label.textContent = type === "PE" ? `Programme Elective ${number}`
                 : type === "OE/ILE" ? `Open Elective / Industry-Linked Elective ${number}` : "University Elective";
             label.htmlFor = select.id = id;
-            manualLabel.htmlFor = input.id = `${id}-registered`;
             select.setAttribute("aria-describedby", "electives-status");
-            if (type === "OE/ILE") input.placeholder = "Course approved by your college";
+            if (type === "OE/ILE") nameInput.placeholder = "Course approved by your college";
 
             const suggestions = programmeElectiveCatalog[slot];
             if (suggestions?.length) {
@@ -687,25 +753,64 @@
                 suggestions.forEach(([code, name]) => group.append(new Option(`${name} (${code})`, code)));
                 select.append(group);
             }
-            const draft = electiveDrafts.get(id) || { course: "", registered: "" };
+            const draft = electiveDrafts.get(id) || { course: "", name: "", code: "" };
             select.value = draft.course;
-            input.value = draft.registered;
+            nameInput.value = draft.name;
+            codeInput.value = draft.code;
             select.dataset.placeholder = String(!select.value);
             manualEntry.hidden = select.value !== "manual";
             select.addEventListener("change", () => {
                 draft.course = select.value;
                 select.dataset.placeholder = String(!select.value);
                 manualEntry.hidden = select.value !== "manual";
-                if (!manualEntry.hidden) input.focus();
+                if (!manualEntry.hidden) nameInput.focus();
                 electiveDrafts.set(id, draft);
+                updateElectiveControls(semester);
             });
-            input.addEventListener("input", () => {
-                draft.registered = input.value;
-                electiveDrafts.set(id, draft);
-            });
+            for (const [input, key] of [[nameInput, "name"], [codeInput, "code"]]) {
+                input.addEventListener("input", () => {
+                    draft[key] = input.value;
+                    electiveDrafts.set(id, draft);
+                    updateElectiveControls(semester);
+                });
+            }
             return field;
         }));
+        if (slots.length && !electiveLoads.has(semester)) loadElectives(semester);
+        else updateElectiveControls(semester);
     };
+
+    retryElectives.addEventListener("click", () => loadElectives(semesterInput.value));
+    confirmElectives.addEventListener("click", async () => {
+        const semester = semesterInput.value;
+        if (confirmElectives.disabled) return;
+        const choices = {};
+        for (const slot of profileCurriculum[semester].slots) {
+            const draft = electiveDrafts.get(electiveId(semester, slot));
+            if (!draft?.course) continue;
+            const suggestion = programmeElectiveCatalog[slot]?.find(([code]) => code === draft.course);
+            const [code, name] = suggestion || [draft.code.trim(), draft.name.trim()];
+            if (!code && !name) {
+                electiveMessage("Enter a course name or code for each manual choice.");
+                return;
+            }
+            choices[slot] = { code, name };
+        }
+        savingElectives = semester;
+        updateElectiveControls(semester);
+        electiveMessage("Confirming electives…");
+        let message;
+        try {
+            await electiveRequest(semester, choices);
+            message = Object.keys(choices).length ? "Electives confirmed and available in Planner Exams." : "Elective choices cleared.";
+        } catch (error) {
+            message = error.message;
+        } finally {
+            savingElectives = null;
+            updateElectiveControls(semesterInput.value);
+            if (semesterInput.value === semester) electiveMessage(message);
+        }
+    });
 
     const closeSemesterPanel = () => {
         panel.hidden = true;
@@ -873,17 +978,12 @@
             universityValueEl.textContent = profile.university || "—";
             emailValueEl.textContent = user.email || "";
 
-            if (profile.semester) {
-                selectSemester(profile.semester);
-            } else {
-                semesterValueEl.textContent = "—";
-            }
-
             lastCommitted = {
                 fullName: profile.full_name || "",
                 university: profile.university || "",
                 semester: profile.semester || ""
             };
+            selectSemester(lastCommitted.semester);
 
             profileNameEl.textContent = profile.full_name || "Your profile";
             profileEmailEl.textContent = user.email || "";
@@ -974,6 +1074,7 @@
             fullNameValueEl.textContent = fullName;
             universityValueEl.textContent = university;
             lastCommitted = { fullName, university, semester };
+            updateElectiveControls(semesterInput.value);
             ["full-name", "university", "semester"].forEach((rowKey) => setRowEditing(rowKey, false));
 
             profileNameEl.textContent = fullName;

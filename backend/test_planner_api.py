@@ -32,6 +32,25 @@ class PlannerApiTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {user}"}, json=data,
         )
 
+    def test_confirmed_electives_are_scoped_to_student_and_semester(self):
+        path = "/electives/5"
+        self.assertEqual(self.client.get("/api/planner/electives/5").status_code, 401)
+        choices = {"PE-2": {"code": "pecst522", "name": "Artificial Intelligence"}}
+        confirmed = self.call("PUT", path, electives=choices)
+        self.assertEqual(confirmed.status_code, 200)
+        stored = {"PE-2": {"code": "PECST522", "name": "Artificial Intelligence"}}
+        self.assertEqual(self.call("GET", path).json["electives"], stored)
+        self.assertEqual(self.call("GET", path, user="bob").json["electives"], {})
+        self.assertEqual(self.call("GET", "/electives/4").json["electives"], {})
+        self.assertEqual(self.call("PUT", "/electives/4", electives=choices).status_code, 400)
+        self.assertEqual(self.call("GET").json["version"], 0)
+        manual = {"OE/ILE-1": {"name": "Robotics"}}
+        self.assertEqual(self.call("PUT", "/electives/6", electives=manual).status_code, 200)
+        self.assertEqual(self.call("GET", "/electives/6").json["electives"], {
+            "OE/ILE-1": {"code": "", "name": "Robotics"},
+        })
+        self.assertEqual(self.call("PUT", path, electives={}).json["electives"], {})
+
     def test_authenticated_plan_persistence_and_isolation(self):
         self.assertEqual(self.client.get("/api/planner").status_code, 401)
         self.assertEqual(self.call("GET").json["version"], 0)

@@ -14,6 +14,13 @@ from routes.auth import _get_user_from_bearer, _require_supabase, _value
 
 
 planner_bp = Blueprint("planner", __name__)
+ELECTIVE_SLOTS = {
+    4: {"PE-1"},
+    5: {"PE-2"},
+    6: {"PE-3", "OE/ILE-1"},
+    7: {"PE-4", "PE-5", "OE/ILE-2", "UE"},
+    8: {"PE-6", "OE/ILE-3"},
+}
 
 
 class PlanConflict(Exception):
@@ -37,6 +44,14 @@ def _connect():
                 token TEXT NOT NULL,
                 version INTEGER NOT NULL,
                 document TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS profile_electives (
+                user_id TEXT NOT NULL,
+                semester INTEGER NOT NULL,
+                selections TEXT NOT NULL,
+                PRIMARY KEY (user_id, semester)
             )
         """)
     except sqlite3.Error:
@@ -102,7 +117,47 @@ def _plan_response(user, plan):
                     "can_undo": "_undo" in plan, "initial": email[:1].upper()})
 
 
+def _profile_electives(user_id, semester):
+    slots = ELECTIVE_SLOTS.get(semester, set())
+    if not 1 <= semester <= 8:
+        raise ValueError("Choose a valid semester.")
+    with closing(_connect()) as connection, connection:
+        if request.method == "GET":
+            row = connection.execute(
+                "SELECT selections FROM profile_electives WHERE user_id = ? AND semester = ?",
+                (user_id, semester),
+            ).fetchone()
+            return jsonify({"electives": json.loads(row[0]) if row else {}})
+
+        data = request.get_json(silent=True)
+        picks = data.get("electives") if isinstance(data, dict) else None
+        if not isinstance(picks, dict) or not picks.keys() <= slots:
+            raise ValueError("Choose elective slots from this semester.")
+        selections = {}
+        courses = set()
+        for slot, pick in picks.items():
+            if not isinstance(pick, dict):
+                raise ValueError("Enter a course code or name for each elective.")
+            code, name = pick.get("code", ""), pick.get("name", "")
+            if not isinstance(code, str) or not isinstance(name, str):
+                raise ValueError("Enter a course code or name for each elective.")
+            code, name = code.strip().upper(), name.strip()
+            if len(code) > 12 or len(name) > 80 or not (code or name):
+                raise ValueError("Enter an elective code of up to 12 characters or a name of up to 80 characters.")
+            identity = (code or name).casefold()
+            if identity in courses:
+                raise ValueError("Choose a different course for each elective slot.")
+            courses.add(identity)
+            selections[slot] = {"code": code, "name": name}
+        connection.execute("""
+            INSERT INTO profile_electives (user_id, semester, selections) VALUES (?, ?, ?)
+            ON CONFLICT(user_id, semester) DO UPDATE SET selections = excluded.selections
+        """, (user_id, semester, json.dumps(selections, ensure_ascii=False)))
+    return jsonify({"electives": selections})
+
+
 @planner_bp.route("", methods=["GET", "PUT"])
+@planner_bp.route("/electives/<int:semester>", methods=["GET", "PUT"])
 @planner_bp.post("/replan")
 @planner_bp.patch("/tasks/<task_id>")
 @planner_bp.delete("/tasks/<task_id>")
@@ -111,7 +166,7 @@ def _plan_response(user, plan):
 @planner_bp.post("/proposal")
 @planner_bp.post("/proposal/accept")
 @planner_bp.post("/proposal/reject")
-def study_plan(task_id=None):
+def study_plan(task_id=None, semester=None):
     if not request.headers.get("Authorization", "").startswith("Bearer "):
         return _error("Sign in to use your study planner.", 401)
     if config_error := _require_supabase():
@@ -129,6 +184,8 @@ def study_plan(task_id=None):
     if not user_id:
         return _error("Sign in to use your study planner.", 401)
     try:
+        if semester is not None:
+            return _profile_electives(user_id, semester)
         if request.method == "GET":
             with closing(_connect()) as connection:
                 return _plan_response(user, _read(connection, user_id))
