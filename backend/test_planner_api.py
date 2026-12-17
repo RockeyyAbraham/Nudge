@@ -148,6 +148,26 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(undone.json["tasks"], created.json["tasks"])
 
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_agent_answers_from_saved_agenda_without_changing_a_proposal(self):
+        today = datetime.now(timezone.utc).date()
+        created = self.call("PUT", version=0, today=today.isoformat(), settings={
+            "daily_minutes": 120, "revision_percent": 0, "preferred_start": 1020,
+            "subjects": [{"name": "Databases", "code": "DBMS",
+                          "exam_date": (today + timedelta(days=4)).isoformat(), "topics": ["Recovery"]}],
+        }).json
+        draft = self.call("POST", "/proposal", version=created["version"], today=today.isoformat(),
+                          minute=600, message="I prefer studying after 10 PM").json["proposal"]
+        answer = self.call("POST", "/proposal", version=created["version"], today=today.isoformat(),
+                           minute=600, message="What should I study today?")
+        self.assertEqual(answer.status_code, 200)
+        self.assertIn("17:00–18:00 · DBMS · Recovery", answer.json["message"])
+        self.assertIsNone(answer.json["proposal"])
+        self.assertTrue(answer.json["preserve_proposal"])
+        self.assertEqual(self.call("GET").json, created)
+        self.assertEqual(self.call("POST", "/proposal/accept", version=created["version"],
+                                   today=today.isoformat(), minute=600, token=draft["token"]).status_code, 200)
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_proposal_requires_confirmation_and_current_version(self):
         today = datetime.now(timezone.utc).date()
         plan = self.call("PUT", version=0, today=today.isoformat(), settings={

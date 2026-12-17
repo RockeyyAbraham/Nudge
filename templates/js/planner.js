@@ -422,7 +422,7 @@ function context() {
     $("daily-capacity").textContent = plan ? duration(plan.settings.daily_minutes) : "—";
     $("revision-percent").textContent = plan ? `${plan.settings.revision_percent}%` : "—";
     $("exam-caption").textContent = exam ? `${exam.code} · ${shortDate.format(parse(exam.exam_date))}` : "—";
-    const suggestions = ["I only have one hour tomorrow", "Keep Sunday free",
+    const suggestions = ["What should I study today?", "I only have one hour tomorrow", "Keep Sunday free",
         exam ? `Prioritize ${exam.code} before my exam` : "I prefer studying after 10 PM"];
     $("agent-suggestions").replaceChildren(...suggestions.map((text) => {
         const button = el("button", text);
@@ -944,6 +944,7 @@ agent.addEventListener("submit", async (event) => {
         const result = await request("/proposal", "POST", { message: text, history: previous });
         waiting.remove();
         addMessage("assistant", result.message);
+        if (result.preserve_proposal) return;
         proposal = result.proposal;
         preview = true;
         render();

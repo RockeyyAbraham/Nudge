@@ -28,6 +28,35 @@ def get_progress_summary(plan, today, minute):
     }
 
 
+def study_agenda(plan, day, today, minute):
+    day_key = day.isoformat()
+    sessions = sorted((task for task in plan["tasks"] if task["date"] == day_key
+                       and task["kind"] != "Unavailable"), key=lambda task: task["start"])
+    lines = [day.strftime("%A, %B %d").replace(" 0", " ")]
+    lines.extend(f"Exam: {exam['name']}" for exam in get_exam_schedule(plan) if exam["exam_date"] == day_key)
+    completed = sum(task["completed"] for task in sessions)
+    pending = [task for task in sessions if not task["completed"]]
+    upcoming = [task for task in pending if day > today or
+                (day == today and task["start"] + task["minutes"] > minute)]
+
+    def clock(value):
+        return f"{value // 60:02d}:{value % 60:02d}"
+
+    if upcoming:
+        for task in upcoming[:5]:
+            start, end = task["start"], task["start"] + task["minutes"]
+            lines.append(f"{clock(start)}–{clock(end)} · {task['code']} · {task['topic']} ({task['kind']})")
+        if len(upcoming) > 5:
+            lines.append(f"{len(upcoming) - 5} more sessions in the calendar.")
+    else:
+        lines.append("No study sessions left for this day." if sessions else "No study sessions scheduled for this day.")
+    if completed:
+        lines.append(f"Completed: {completed}.")
+    if missed := len(pending) - len(upcoming):
+        lines.append(f"Missed: {missed}. Ask me to reschedule missed sessions if you want to catch up.")
+    return "\n".join(lines)
+
+
 def interpret_locally(message, plan, today):
     prompt = message.lower().replace("’", "'")
     weekday = next((i for i, name in enumerate(WEEKDAYS) if re.search(rf"\b{name}s?\b", prompt)), None)
@@ -78,13 +107,18 @@ def interpret_locally(message, plan, today):
         return {"action": "clarify", "question": "Which subject from your Planner should I prioritize?"}
     if minutes is not None and re.search(r"\b(only|have|limit|available|max)\b", prompt):
         return {"action": "limit", "date": target.isoformat(), "minutes": minutes}
+    if re.search(r"\b(?:what (?:should|can|do) i (?:study|revise|practice)|"
+                 r"what(?:'s| is) (?:on|in) (?:my |the )?(?:schedule|calendar|plan)|"
+                 r"show (?:me )?(?:my )?(?:study )?(?:schedule|plan|sessions))\b", prompt):
+        return {"action": "agenda", "date": target.isoformat()}
     return {"action": "clarify"}
 
 
 def interpret(message, history, plan, today, minute):
+    local_intent = interpret_locally(message, plan, today)
     model_name = os.getenv("NUDGE_GEMINI_MODEL")
-    if not model_name or not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
-        return interpret_locally(message, plan, today)
+    if local_intent["action"] == "agenda" or not model_name or not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
+        return local_intent
 
     from typing import Literal
 
@@ -178,6 +212,8 @@ def propose_adjustment(plan, intent, today, minute):
     action = intent["action"]
     if action == "clarify":
         return None, intent.get("question") or "Tell me which day, subject, or study hours you want to change."
+    if action == "agenda":
+        return None, study_agenda(plan, date.fromisoformat(intent["date"]), today, minute)
     settings = deepcopy(plan["settings"])
     constraints = deepcopy(plan.get("constraints", {}))
     tasks = timed_tasks(plan["tasks"])

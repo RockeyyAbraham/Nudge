@@ -224,6 +224,8 @@ def study_plan(task_id=None, semester=None):
                 connection.execute("BEGIN IMMEDIATE")
                 if _read(connection, user_id)["version"] != data["version"]:
                     raise PlanConflict
+                if intent["action"] == "agenda":
+                    return jsonify({"message": reply, "proposal": None, "preserve_proposal": True})
                 connection.execute("DELETE FROM planner_proposals WHERE user_id = ?", (user_id,))
                 if not proposal:
                     return jsonify({"message": reply, "proposal": None})
