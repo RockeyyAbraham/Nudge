@@ -229,6 +229,47 @@
         flex-direction: column;
     }
 
+    .subject-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 3px 12px;
+        padding: 8px 0;
+        font-size: 14px;
+    }
+
+    .subject-row + .subject-row {
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .subject-row code {
+        color: rgba(148, 163, 184, 0.85);
+        font: 11px 'Oxygen Mono', monospace;
+    }
+
+    .elective-select.select-trigger {
+        display: block;
+        height: 44px;
+        padding-right: 40px !important;
+        appearance: none;
+        background-image: none;
+        color-scheme: dark;
+        text-overflow: ellipsis;
+    }
+
+    .elective-chevron {
+        position: absolute;
+        top: 50%;
+        right: 17px;
+        width: 8px;
+        height: 8px;
+        border-right: 1.5px solid rgba(148, 163, 184, 0.75);
+        border-bottom: 1.5px solid rgba(148, 163, 184, 0.75);
+        transform: translateY(-70%) rotate(45deg);
+        pointer-events: none;
+    }
+
     .danger-row {
         border-color: rgba(252, 165, 165, 0.18) !important;
     }
@@ -443,6 +484,7 @@
             </form>
         </section>
 
+        <div class="grid grid-cols-1 min-w-0 gap-6">
         <!-- Password change — collapsed by default, opens on request -->
         <section class="vivid-card p-7 settings-card">
             <div class="flex items-center gap-2.5 mb-6">
@@ -488,6 +530,43 @@
             </div>
         </section>
 
+        <section id="profile-subjects" class="vivid-card p-7 settings-card min-w-0" aria-labelledby="subjects-title">
+            <div class="flex items-center gap-2.5 mb-4">
+                <span class="material-symbols-outlined text-[#0088ff] text-[20px]" aria-hidden="true">menu_book</span>
+                <h2 id="subjects-title" class="font-mono-vivid text-[11px] uppercase tracking-widest text-on-surface-variant">Subjects</h2>
+            </div>
+            <p class="text-xs text-on-surface-variant mb-4">KTU 2024 · Computer Science and Engineering</p>
+            <div aria-live="polite">
+                <h3 class="field-label">Required subjects</h3>
+                <p id="required-subjects-empty" class="text-sm text-on-surface-variant">Select your semester in Profile Details.</p>
+                <ul id="required-subjects"></ul>
+                <p id="required-subjects-note" class="mt-2 text-xs text-on-surface-variant" hidden></p>
+            </div>
+            <section id="subject-electives" class="border-t border-white/10 mt-4 pt-4" aria-labelledby="electives-title" hidden>
+                <h3 id="electives-title" class="field-label">Electives</h3>
+                <p id="electives-status" class="text-xs text-on-surface-variant mb-1">College offerings unconfirmed</p>
+                <p class="text-xs text-on-surface-variant mb-4">Use your college’s registration list. Choices are drafts for this visit.</p>
+                <div id="elective-slots" class="grid gap-4"></div>
+            </section>
+            <template id="elective-slot-template">
+                <div class="field-row">
+                    <label class="field-label"></label>
+                    <div class="relative">
+                        <select class="select-trigger elective-select" data-placeholder="true">
+                            <option value="">Select your course</option>
+                            <option value="manual">Enter registered course</option>
+                        </select>
+                        <span class="elective-chevron" aria-hidden="true"></span>
+                    </div>
+                    <div class="mt-2" hidden>
+                        <label class="field-label">Registered course code or name</label>
+                        <input type="text" class="vivid-input detail-input" maxlength="120">
+                    </div>
+                </div>
+            </template>
+        </section>
+        </div>
+
     </div>
 
     <!-- Sign out — a quiet, distinct action, not another form card -->
@@ -506,6 +585,7 @@
 
 </main>
 
+<script src="js/profile-curriculum.js"></script>
 <script>
     initVividCanvas('vivid-canvas');
 
@@ -556,6 +636,77 @@
 
     const options = Array.from(panel.querySelectorAll(".select-option"));
 
+    // Drafts survive semester switching while this page is open.
+    const electiveDrafts = new Map();
+    const renderedElectives = document.getElementById("elective-slots");
+    const electiveTemplate = document.getElementById("elective-slot-template");
+
+    const renderSubjects = () => {
+        const semester = semesterInput.value;
+        const curriculum = profileCurriculum[semester];
+        const courseList = document.getElementById("required-subjects");
+        const empty = document.getElementById("required-subjects-empty");
+        const note = document.getElementById("required-subjects-note");
+        const required = curriculum?.required || [];
+        empty.hidden = required.length > 0;
+        empty.textContent = semester ? "Required courses aren’t available for this semester." : "Select your semester in Profile Details.";
+        note.textContent = curriculum?.note || "";
+        note.hidden = !note.textContent;
+        courseList.replaceChildren(...required.map(([code, name]) => {
+            const row = document.createElement("li");
+            row.className = "subject-row";
+            const title = document.createElement("span");
+            title.textContent = name;
+            const courseCode = document.createElement("code");
+            courseCode.textContent = code;
+            row.append(title, courseCode);
+            return row;
+        }));
+
+        const slots = curriculum?.slots || [];
+        document.getElementById("subject-electives").hidden = !slots.length;
+        renderedElectives.replaceChildren(...slots.map((slot) => {
+            const field = electiveTemplate.content.firstElementChild.cloneNode(true);
+            const [label, manualLabel] = field.querySelectorAll("label");
+            const select = field.querySelector("select");
+            const input = field.querySelector("input");
+            const manualEntry = input.parentElement;
+            const id = `elective-${semester}-${slot.replace("/", "-").toLowerCase()}`;
+            const [type, number] = slot.split("-");
+            label.textContent = type === "PE" ? `Programme Elective ${number}`
+                : type === "OE/ILE" ? `Open Elective / Industry-Linked Elective ${number}` : "University Elective";
+            label.htmlFor = select.id = id;
+            manualLabel.htmlFor = input.id = `${id}-registered`;
+            select.setAttribute("aria-describedby", "electives-status");
+            if (type === "OE/ILE") input.placeholder = "Course approved by your college";
+
+            const suggestions = programmeElectiveCatalog[slot];
+            if (suggestions?.length) {
+                const group = document.createElement("optgroup");
+                group.label = "University catalog suggestions";
+                suggestions.forEach(([code, name]) => group.append(new Option(`${name} (${code})`, code)));
+                select.append(group);
+            }
+            const draft = electiveDrafts.get(id) || { course: "", registered: "" };
+            select.value = draft.course;
+            input.value = draft.registered;
+            select.dataset.placeholder = String(!select.value);
+            manualEntry.hidden = select.value !== "manual";
+            select.addEventListener("change", () => {
+                draft.course = select.value;
+                select.dataset.placeholder = String(!select.value);
+                manualEntry.hidden = select.value !== "manual";
+                if (!manualEntry.hidden) input.focus();
+                electiveDrafts.set(id, draft);
+            });
+            input.addEventListener("input", () => {
+                draft.registered = input.value;
+                electiveDrafts.set(id, draft);
+            });
+            return field;
+        }));
+    };
+
     const closeSemesterPanel = () => {
         panel.hidden = true;
         trigger.classList.remove("is-open");
@@ -575,13 +726,14 @@
 
     const selectSemester = (value) => {
         semesterInput.value = String(value);
-        triggerText.textContent = `Semester ${value}`;
-        semesterValueEl.textContent = `Semester ${value}`;
-        trigger.setAttribute("data-placeholder", "false");
+        triggerText.textContent = value ? `Semester ${value}` : "Select your semester";
+        semesterValueEl.textContent = value ? triggerText.textContent : "—";
+        trigger.dataset.placeholder = String(!value);
         options.forEach((o) => {
             const isMatch = o.getAttribute("data-value") === String(value);
             o.setAttribute("aria-selected", isMatch ? "true" : "false");
         });
+        renderSubjects();
         clearMessages(profileError, profileSuccess);
     };
 
