@@ -204,6 +204,41 @@ class PlannerApiTests(unittest.TestCase):
                                    today=today.isoformat(), minute=600, token=draft["token"]).status_code, 200)
 
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_agent_answers_ml_completion_and_exam_questions_without_replanning(self):
+        today = datetime.now(timezone.utc).date()
+        exam = today + timedelta(days=4)
+        created = self.call("PUT", version=0, today=today.isoformat(), settings={
+            "daily_minutes": 120, "revision_percent": 0, "preferred_start": 1020,
+            "subjects": [
+                {"name": "Machine Learning", "code": "PCCST503", "exam_date": exam.isoformat(),
+                 "topics": ["Supervised learning"]},
+                {"name": "Artificial Intelligence", "code": "PECST522",
+                 "exam_date": (exam + timedelta(days=1)).isoformat(), "topics": ["Search"]},
+            ],
+        }).json
+        question = "man we have completed the ml plan right"
+        request_data = {"version": created["version"], "today": today.isoformat(), "minute": 600}
+        draft = self.call("POST", "/proposal", message="I prefer studying after 10 PM", **request_data).json["proposal"]
+        response = self.call("POST", "/proposal", message=question, **request_data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Machine Learning: 0 of 1", response.json["message"])
+        self.assertNotIn("Artificial Intelligence", response.json["message"])
+        self.assertIsNone(response.json["proposal"])
+        self.assertTrue(response.json["preserve_proposal"])
+        exam_answer = self.call("POST", "/proposal", message="When is my ML exam?", **request_data).json
+        self.assertIn("Machine Learning", exam_answer["message"])
+        self.assertIn("in 4 days", exam_answer["message"])
+        self.assertEqual(self.call("GET").json, created)
+        self.assertEqual(self.call("POST", "/proposal/accept", token=draft["token"], **request_data).status_code, 200)
+        plan = self.call("GET").json
+        task = next(task for task in plan["tasks"] if task["code"] == "PCCST503")
+        completed = self.call("PATCH", f"/tasks/{task['id']}", version=plan["version"], completed=True).json
+        request_data["version"] = completed["version"]
+        response = self.call("POST", "/proposal", message=question, **request_data)
+        self.assertEqual(response.json["message"], "The only saved session for Machine Learning is marked complete.")
+        self.assertEqual(self.call("GET").json, completed)
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_proposal_requires_confirmation_and_current_version(self):
         today = datetime.now(timezone.utc).date()
         plan = self.call("PUT", version=0, today=today.isoformat(), settings={

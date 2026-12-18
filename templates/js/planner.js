@@ -428,7 +428,7 @@ function context() {
     $("daily-capacity").textContent = plan ? duration(plan.settings.daily_minutes) : "—";
     $("revision-percent").textContent = plan ? `${plan.settings.revision_percent}%` : "—";
     $("exam-caption").textContent = exam ? `${exam.code} · ${shortDate.format(parse(exam.exam_date))}` : "—";
-    const suggestions = ["What should I study today?", "I only have one hour tomorrow", "Keep Sunday free",
+    const suggestions = ["What should I study today?", "How's my progress?", "I only have one hour tomorrow", "Keep Sunday free",
         exam ? `Prioritize ${exam.code} before my exam` : "I prefer studying after 10 PM"];
     $("agent-suggestions").replaceChildren(...suggestions.map((text) => {
         const button = el("button", text);

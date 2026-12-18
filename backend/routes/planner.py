@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
 
-from coach import interpret, interpret_locally, propose_adjustment
+from coach import READ_ONLY_ACTIONS, interpret, interpret_locally, propose_adjustment
 from planner import (DEFAULT_SETTINGS, build_schedule, calendar_task, timed_tasks,
                      validate_placement, validate_settings)
 from routes.auth import _get_user_from_bearer, _require_supabase, _value
@@ -228,7 +228,7 @@ def study_plan(task_id=None, semester=None, course_code=None):
                 connection.execute("BEGIN IMMEDIATE")
                 if _read(connection, user_id)["version"] != data["version"]:
                     raise PlanConflict
-                if intent["action"] == "agenda":
+                if intent["action"] in READ_ONLY_ACTIONS:
                     return jsonify({"message": reply, "proposal": None, "preserve_proposal": True})
                 connection.execute("DELETE FROM planner_proposals WHERE user_id = ?", (user_id,))
                 if not proposal:
