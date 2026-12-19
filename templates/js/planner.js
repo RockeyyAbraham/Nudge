@@ -155,6 +155,11 @@ function session(task, day, changed, removed) {
     item.setAttribute("aria-label", item.title);
     position(item, task.start, task.minutes);
     if (task.kind !== "Unavailable") color(item, task.subject_id);
+    if (task.kind === "Revision") {
+        const badge = el("span", "R", "revision-badge");
+        badge.setAttribute("aria-hidden", "true");
+        item.append(badge);
+    }
     if (task.minutes >= 27 && label) item.append(el("span", label, "session-subject"));
     item.append(el("strong", task.minutes < 27 ? name : task.topic));
     if (task.minutes >= 27) item.append(el("span", `${clock(task.start)}–${clock(task.start + task.minutes)}`, "session-caption"));

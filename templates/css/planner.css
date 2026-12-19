@@ -147,7 +147,13 @@
 .session[data-completed] strong { text-decoration: line-through; }
 .session[data-missed] { border-left-style: dashed; }
 .session[data-missed] .session-caption { color: #f0b49e; }
-.session[data-kind="Revision"] { border-bottom-style: dashed; }
+.planner-page .session[data-kind="Revision"] { border-bottom-style: dashed; padding-inline-end: 23px; }
+.session .revision-badge {
+  position: absolute; inset-block-start: 4px; inset-inline-end: 4px;
+  display: grid; place-items: center; width: 14px; height: 14px; border-radius: 4px;
+  background: var(--subject); color: #111722; font-size: 9px; font-weight: 800; line-height: 1;
+}
+.session[data-short] .revision-badge { inset-block-start: 1px; width: 12px; height: 12px; }
 .session[data-kind="Practice"] { border-top-style: dotted; }
 .planner-page .session[data-kind="Unavailable"] {
   --subject: #9699a2;
