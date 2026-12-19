@@ -1,16 +1,34 @@
 """Planning entry point for the Coaching Agent."""
 import os
 import re
+from collections import defaultdict
 from copy import deepcopy
 from datetime import date, timedelta
-from uuid import uuid4
 
-from planner import available_windows, build_schedule, capacity, reconcile_proposal_ids, timed_tasks, validate_placement
+from planner import (
+    LATEST_STUDY_START, STUDY_MINUTES, allocate_study, available_study_slot, build_schedule,
+    capacity, reconcile_proposal_ids, timed_tasks, validate_placement,
+)
 
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+MONTHS = {alias: number for number, name in enumerate(
+    ("january", "february", "march", "april", "may", "june", "july", "august",
+     "september", "october", "november", "december"), 1) for alias in (name, name[:3])}
+MONTHS.update({"sept": 9, "decmeber": 12, "decmber": 12, "decemeber": 12})
+MONTH_PATTERN = "|".join(MONTHS)
+DAY_NUMBER = r"(?:[12][0-9]|3[01]|0?[1-9])(?:st|nd|rd|th)?"
+DAY_LIST = rf"{DAY_NUMBER}(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+){DAY_NUMBER})*"
+NAMED_DATES = re.compile(
+    rf"\b(?:(?P<left>{DAY_LIST})\s+(?:of\s+)?(?P<after>{MONTH_PATTERN})\b|"
+    rf"(?P<before>{MONTH_PATTERN})\s+(?P<right>{DAY_LIST})\b)(?:,?\s+(?P<year>\d{{4}})\b)?"
+)
+UNAVAILABLE = re.compile(
+    r"\b(?:can(?:not|'t) (?:do|study|make)|won't be able to study|unavailable|"
+    r"(?:lost|missed)\s+(?:\d+\s+days?\s+)?|keep\b.{0,60}\bfree|(?:days?|dates?) off)\b"
+)
 NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "half": 0.5}
-READ_ONLY_ACTIONS = {"agenda", "progress", "exam_status", "availability", "answer"}
+READ_ONLY_ACTIONS = {"agenda", "progress", "module_progress", "exam_status", "availability", "answer"}
 
 
 def get_exam_schedule(plan):
@@ -55,7 +73,7 @@ def named_subjects(plan, prompt):
 
 def progress_answer(plan, subject, today, minute):
     counts = get_progress_summary(plan, today, minute, subject)
-    name = subject["name"] if subject else "your study plan"
+    scope = f" for {subject['name']}" if subject else ""
     completed, sessions = counts["completed"], counts["sessions"]
     remaining = []
     if counts["upcoming"]:
@@ -64,18 +82,69 @@ def progress_answer(plan, subject, today, minute):
         remaining.append(f"{counts['missed']} missed")
     if counts["unscheduled"]:
         remaining.append(f"{counts['unscheduled']} work items without a scheduled time")
-    label = name if subject else "Your study plan"
     if not sessions:
-        result = f"{label} has no saved study or revision sessions."
+        result = f"You don't have any study or revision sessions on the calendar{scope} yet."
     elif completed == sessions and not remaining:
-        if sessions == 1:
-            return f"The only saved session for {name} is marked complete."
-        return f"All {sessions} saved sessions for {name} are marked complete."
+        result = f"You've checked off every session{scope}. Nice work!"
     else:
-        result = f"{label}: {completed} of {sessions} scheduled {'session' if sessions == 1 else 'sessions'} marked complete."
+        result = f"You've checked off {completed} of {sessions} {'session' if sessions == 1 else 'sessions'}{scope}."
     if remaining:
-        result += f" Remaining work: {', '.join(remaining)}."
+        result += f" Here's what's left: {', '.join(remaining)}."
     return result
+
+
+def module_progress_answer(plan, subject, today, minute):
+    if subject is None:
+        return "Which subject should I check? I can show you how many modules you've finished and what's still on the calendar."
+
+    name = subject["name"]
+    modules = defaultdict(set)
+    for topic in subject["topics"]:
+        if match := re.match(r"^M([1-4]) · ", topic):
+            modules[int(match[1])].add(topic.casefold())
+    if not modules:
+        return (f"I can see your study sessions for {name}, but the topics aren't linked to syllabus modules. "
+                "Choose how many modules to cover in Exams so I can track them.")
+
+    today_key = today.isoformat()
+    exam_day = subject["exam_date"]
+    completed = defaultdict(int)
+    upcoming = defaultdict(int)
+    for task in plan["tasks"]:
+        if task["subject_id"] != subject["id"] or task["kind"] != "Study":
+            continue
+        day = task["date"]
+        if exam_day and day >= exam_day:
+            continue
+        topic = task["topic"].casefold()
+        if task["completed"]:
+            completed[topic] += task["minutes"]
+        elif day > today_key or (day == today_key and task["start"] + task["minutes"] > minute):
+            upcoming[topic] += task["minutes"]
+
+    finished = 0
+    on_track = 0
+    details = []
+    for number, topics in sorted(modules.items()):
+        done = sum(completed[topic] >= STUDY_MINUTES for topic in topics)
+        if done == len(topics):
+            finished += 1
+        else:
+            on_track += all(completed[topic] + upcoming[topic] >= STUDY_MINUTES for topic in topics)
+        details.append(f"Module {number}: {done}/{len(topics)} topics done")
+
+    count = len(modules)
+    label = "module" if count == 1 else "modules"
+    if exam_day:
+        exam_label = date.fromisoformat(exam_day).strftime("%b %d").replace(" 0", " ")
+        result = f"For your {name} exam on {exam_label}, you've finished {finished} of the {count} {label} in your plan."
+    else:
+        result = f"You've finished {finished} of the {count} {name} {label} in your plan."
+    if on_track:
+        result += f" {'One more module has' if on_track == 1 else f'{on_track} more modules have'} enough study time on the calendar."
+    if gaps := count - finished - on_track:
+        result += f" {'One module still needs' if gaps == 1 else f'{gaps} modules still need'} more study time scheduled."
+    return f"{result}\n\n" + "\n".join(details)
 
 
 def exam_answer(plan, subject, today):
@@ -103,6 +172,7 @@ def study_agenda(plan, day, today, minute):
     sessions = sorted((task for task in plan["tasks"] if task["date"] == day_key
                        and task["kind"] != "Unavailable"), key=lambda task: task["start"])
     lines = [day.strftime("%A, %B %d").replace(" 0", " ")]
+    names = {subject["id"]: subject["name"] for subject in plan["settings"]["subjects"]}
     lines.extend(f"Exam: {exam['name']}" for exam in get_exam_schedule(plan) if exam["exam_date"] == day_key)
     completed = sum(task["completed"] for task in sessions)
     pending = [task for task in sessions if not task["completed"]]
@@ -115,7 +185,8 @@ def study_agenda(plan, day, today, minute):
     if upcoming:
         for task in upcoming[:5]:
             start, end = task["start"], task["start"] + task["minutes"]
-            lines.append(f"{clock(start)}–{clock(end)} · {task['code']} · {task['topic']} ({task['kind']})")
+            name = names.get(task["subject_id"], task["code"])
+            lines.append(f"{clock(start)}–{clock(end)} · {name} · {task['topic']} ({task['kind']})")
         if len(upcoming) > 5:
             lines.append(f"{len(upcoming) - 5} more sessions in the calendar.")
     else:
@@ -127,8 +198,37 @@ def study_agenda(plan, day, today, minute):
     return "\n".join(lines)
 
 
-def interpret_locally(message, plan, today):
+def off_dates(prompt, today, history):
+    """Read dates the student is unavailable, excluding the requested deadline."""
+    if not UNAVAILABLE.search(prompt) or prompt.startswith(("what if ", "what did ", "how many ")):
+        return []
+    source = re.split(r"\b(?:before|until|by)\b", prompt, maxsplit=1)[0]
+    dates = {date.fromisoformat(match) for match in re.findall(r"\b\d{4}-\d{2}-\d{2}\b", source)}
+    groups = [(match["left"] or match["right"], MONTHS[match["after"] or match["before"]], match["year"])
+              for match in NAMED_DATES.finditer(source)]
+    if not dates and not groups:
+        # A short correction can omit the month after mentioning it in the same conversation.
+        bare = re.search(rf"\b(?:both|on|do)\s+({DAY_LIST})\b", source)
+        if bare and len(re.findall(r"\d+", bare[1])) > 1:
+            previous = next((match for turn in reversed(history) if turn["role"] == "user"
+                             and (match := NAMED_DATES.search(turn["content"].lower()))), None)
+            month = MONTHS[previous["after"] or previous["before"]] if previous else today.month
+            groups.append((bare[1], month, previous["year"] if previous else None))
+    for days, month, year in groups:
+        for number in re.findall(r"\d+", days):
+            closest_year = today.year - (month - today.month > 6) + (today.month - month > 6)
+            dates.add(date(int(year) if year else closest_year, month, int(number)))
+    return sorted(day.isoformat() for day in dates)
+
+
+def interpret_locally(message, plan, today, history=()):
     prompt = message.lower().replace("’", "'")
+    try:
+        blocked = off_dates(prompt, today, history)
+    except ValueError:
+        return {"action": "answer", "answer": "That date doesn't look valid. Which day or days should I keep free?"}
+    if blocked:
+        return {"action": "day_off", "dates": blocked}
     weekday = next((i for i, name in enumerate(WEEKDAYS) if re.search(rf"\b{name}s?\b", prompt)), None)
     target = today
     if "tomorrow" in prompt:
@@ -150,6 +250,18 @@ def interpret_locally(message, plan, today):
         minutes = int(value * (60 if amount[2].startswith("h") else 1))
     matches = named_subjects(plan, prompt)
     subject_id = matches[0]["id"] if len(matches) == 1 else None
+    if re.search(r"\bmod+ules?\b", prompt) and re.search(
+        r"\b(?:how many|which|cover(?:ed|age)?|finish(?:ed)?|complet(?:e|ed)|progress)\b", prompt
+    ) and not re.search(r"\b(?:plan|schedule|add|move|remove)\s+(?:\d+|a|my|modules?)\b", prompt):
+        if not matches:
+            for turn in reversed(history):
+                if turn["role"] == "user":
+                    matches = named_subjects(plan, turn["content"].lower())
+                    if matches:
+                        break
+            if not matches:
+                matches = plan["settings"]["subjects"]
+        return {"action": "module_progress", "subject_id": matches[0]["id"] if len(matches) == 1 else None}
     if re.search(r"\b(?:progress|how (?:much|many).*(?:left|remaining|completed|finished|missed)|"
                  r"(?:have (?:i|we)|(?:i|we) have) (?:already )?(?:completed|finished|done)|"
                  r"(?:did (?:i|we)|(?:am i|are we)) (?:finish|complete|done|behind|on track)|"
@@ -196,9 +308,10 @@ def interpret_locally(message, plan, today):
 
 
 def interpret(message, history, plan, today, minute):
-    local_intent = interpret_locally(message, plan, today)
+    local_intent = interpret_locally(message, plan, today, history)
     model_name = os.getenv("NUDGE_GEMINI_MODEL")
-    if local_intent["action"] in READ_ONLY_ACTIONS or not model_name or not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
+    if (local_intent["action"] in READ_ONLY_ACTIONS or local_intent.get("dates") or not model_name
+            or not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))):
         return local_intent
 
     from typing import Literal
@@ -209,9 +322,10 @@ def interpret(message, history, plan, today, minute):
     from pydantic import BaseModel
 
     class Adjustment(BaseModel):
-        action: Literal["clarify", "agenda", "progress", "exam_status", "availability", "answer",
+        action: Literal["clarify", "agenda", "progress", "module_progress", "exam_status", "availability", "answer",
                         "recover", "day_off", "move_evening", "preferred_start", "revision", "prioritize", "limit"]
         date: str | None = None
+        dates: list[str] | None = None
         weekday: int | None = None
         minutes: int | None = None
         start: int | None = None
@@ -241,14 +355,21 @@ def interpret(message, history, plan, today, minute):
                                      timeout=20, max_retries=0),
         tools=[exams, progress, schedule], response_format=ToolStrategy(Adjustment),
         system_prompt=f"""You are Nudge's Planning Agent. Today is {today}.
+Talk to the student like a friendly study partner. Answer the question directly, use everyday language and contractions,
+and keep the reply short. Offer a concrete next step if it fits the question and the student's actual schedule.
 Answer questions about saved work, exam dates, and the calendar without proposing changes.
 First read the relevant tools. Use progress or exam_status with the matching subject ID if the student names a subject.
+Use module_progress for questions about how much of the syllabus is done or covered by the plan.
+Use the most recent subject in the conversation for short follow-ups when the reference is clear.
 Use agenda or availability for a date-specific question. Omit the date when they mean today.
 For other informational questions or general study advice, use answer and put the reply in answer.
 Use only tool results for student-specific facts. When the subject or request is unclear, use clarify.
 Propose a schedule adjustment only if the student asks for one. Never claim a plan was saved.
 Use ISO dates and minutes since midnight. For repeating days off set weekday (Monday 0 through Sunday 6).
 Use preferred_start only for a lasting preference, limit for a dated capacity limit and day_off for a date or weekday.
+Use day_off with dates containing every unavailable day when the student gives specific dates.
+Include past dates they say they missed and dates they can't study on going forward.
+Keep exam dates out of dates when they're given as deadlines. Recover is only for work already missed without a day to keep free.
 Use move_evening for moving future morning sessions to evening. Use recover for missed work.
 Ask a concise clarification when the date is ambiguous or the requested change is unsupported.
 Use a subject ID from the exams tool for revision or prioritization.""",
@@ -270,8 +391,6 @@ def _move_sessions(tasks, moving, settings, constraints, today, minute, evening=
         if subject:
             exam_date = subject["exam_date"]
             deadline = date.fromisoformat(exam_date) if exam_date else max(day + timedelta(days=1), today + timedelta(days=366))
-        remaining = task["minutes"]
-        first = True
         study_day, study_end = ("", 0)
         if task["kind"] == "Revision":
             study_day, study_end = max(
@@ -280,19 +399,11 @@ def _move_sessions(tasks, moving, settings, constraints, today, minute, evening=
                  item["topic"].casefold() == task["topic"].casefold()), default=("", 0))
             if study_day:
                 day = max(day, date.fromisoformat(study_day))
-        while remaining and day < deadline:
-            after = max(17 * 60 if evening else 0, study_end if day.isoformat() == study_day else 0)
-            for start, end in available_windows(settings, constraints, tasks, day, today, minute, after):
-                length = min(end - start, remaining)
-                if length < min(15, remaining):
-                    continue
-                tasks.append({**task, "id": task["id"] if first else str(uuid4()),
-                              "date": day.isoformat(), "start": start, "minutes": length})
-                first = False
-                remaining -= length
-                if not remaining:
-                    break
-            day += timedelta(days=1)
+        def find_slot(candidate, minutes):
+            after = max(17 * 60 if evening else 0, study_end if candidate.isoformat() == study_day else 0)
+            return available_study_slot(settings, constraints, tasks, candidate, today, minute, minutes, after)
+
+        remaining = allocate_study(tasks, task, task["minutes"], day, deadline, find_slot)
         if remaining:
             unscheduled.append({key: task[key] for key in ("code", "topic", "kind")} | {"minutes": remaining})
     return tasks, unscheduled
@@ -305,12 +416,14 @@ def propose_adjustment(plan, intent, today, minute):
     if action == "answer":
         return None, (intent.get("answer") or "What would you like to know about your plan?")[:1800]
     subject_id = intent.get("subject_id")
-    if action in {"progress", "exam_status"}:
+    if action in {"progress", "module_progress", "exam_status"}:
         subject = next((item for item in plan["settings"]["subjects"] if item["id"] == subject_id), None)
         if subject_id and subject is None:
             return None, "Which Planner subject would you like me to check?"
         if action == "progress":
             return None, progress_answer(plan, subject, today, minute)
+        if action == "module_progress":
+            return None, module_progress_answer(plan, subject, today, minute)
         return None, exam_answer(plan, subject, today)
     if action == "agenda":
         day = date.fromisoformat(intent["date"]) if intent.get("date") else today
@@ -329,7 +442,10 @@ def propose_adjustment(plan, intent, today, minute):
     future = [task for task in pending if task["date"] >= today.isoformat()]
     scope = "Temporary adjustment"
     day = date.fromisoformat(intent["date"]) if intent.get("date") else today
-    if action in ("limit", "day_off") and not today <= day <= today + timedelta(days=365):
+    specified_days = {date.fromisoformat(value) for value in (intent.get("dates") or [])} if action == "day_off" else set()
+    if any(abs((blocked - today).days) > 365 for blocked in specified_days):
+        raise ValueError("Choose dates within one year of today.")
+    if not specified_days and action in ("limit", "day_off") and not today <= day <= today + timedelta(days=365):
         raise ValueError("Choose a date between today and one year from now.")
 
     if action in ("prioritize", "revision"):
@@ -350,8 +466,8 @@ def propose_adjustment(plan, intent, today, minute):
     else:
         if action == "preferred_start":
             start = intent.get("start")
-            if type(start) is not int or not 0 <= start <= 1425:
-                raise ValueError("Choose a study start time before 23:46.")
+            if type(start) is not int or not 0 <= start <= LATEST_STUDY_START:
+                raise ValueError("Automatic study ends at 9:30 PM to protect your sleep. Choose a preferred start of 9:15 PM or earlier.")
             settings["preferred_start"] = start
             scope = "Study preference"
             moving = [task for task in future if task["start"] < start]
@@ -366,11 +482,19 @@ def propose_adjustment(plan, intent, today, minute):
                       (not intent.get("date") or task["date"] == day.isoformat())]
             message = "Found new time for missed study where possible."
         else:
-            weekday = intent.get("weekday") if action == "day_off" else None
+            weekday = intent.get("weekday") if action == "day_off" and not specified_days else None
             limit = 0 if action == "day_off" else intent.get("minutes")
             if type(limit) is not int or not 0 <= limit <= 720:
                 raise ValueError("Enter a daily limit between 0 and 720 minutes.")
-            if weekday is not None:
+            if specified_days:
+                limits = constraints.get("daily_limits", {}).copy()
+                limits.update({blocked.isoformat(): 0 for blocked in specified_days if blocked >= today})
+                if limits:
+                    constraints["daily_limits"] = limits
+                labels = " and ".join(blocked.strftime("%b %d").replace(" 0", " ")
+                                      for blocked in sorted(specified_days))
+                message = f"I've put together a proposal to move unfinished study off {labels}. Apply it to update your calendar."
+            elif weekday is not None:
                 if type(weekday) is not int or not 0 <= weekday <= 6:
                     raise ValueError("Choose a valid weekday.")
                 constraints["free_weekdays"] = sorted({*constraints.get("free_weekdays", []), weekday})
@@ -378,17 +502,20 @@ def propose_adjustment(plan, intent, today, minute):
                 message = f"Keep every {WEEKDAYS[weekday].title()} free."
             else:
                 constraints.setdefault("daily_limits", {})[day.isoformat()] = limit
-                message = f"{day.strftime('%a, %b %d')} is {'free' if limit == 0 else f'limited to {limit} study minutes'}."
+                label = day.strftime("%a, %b %d")
+                message = (f"The proposal keeps {label} free." if limit == 0 else
+                           f"The proposal limits {label} to {limit} study minutes.")
             moving = []
             loads = {}
             for task in sorted(tasks, key=lambda item: (not item["completed"], item["start"])):
                 key = task["date"]
                 task_day = date.fromisoformat(key)
-                affected = task_day >= today and (task_day == day if weekday is None else task_day.weekday() == weekday)
+                affected = (task_day in specified_days if specified_days else
+                            task_day >= today and (task_day == day if weekday is None else task_day.weekday() == weekday))
                 if not affected or task["kind"] == "Unavailable":
                     continue
                 total = loads.get(key, 0) + task["minutes"]
-                if not task["completed"] and total > capacity(settings, constraints, task_day):
+                if not task["completed"] and (task_day in specified_days or total > capacity(settings, constraints, task_day)):
                     moving.append(task)
                 else:
                     loads[key] = total
@@ -415,7 +542,11 @@ def propose_adjustment(plan, intent, today, minute):
     if unscheduled:
         message += f" {len(unscheduled)} items still need study time."
     if not edits and settings == plan["settings"] and constraints == plan.get("constraints", {}) and unscheduled == plan["unscheduled"]:
+        if specified_days:
+            return None, f"There are no unfinished sessions left to move from {labels}."
         return None, "There are no matching sessions to adjust."
     focus_date = day.isoformat() if action in ("day_off", "limit") else None
+    if specified_days:
+        focus_date = min((blocked for blocked in specified_days if blocked >= today), default=min(specified_days)).isoformat()
     return {"settings": settings, "constraints": constraints, "tasks": scheduled, "unscheduled": unscheduled,
             "scope": scope, "message": message, "focus_date": focus_date}, message

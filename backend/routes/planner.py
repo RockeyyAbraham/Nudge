@@ -222,7 +222,7 @@ def study_plan(task_id=None, semester=None, course_code=None):
                 intent = interpret(message, history, plan, today, minute)
             except Exception as exc:
                 current_app.logger.warning("Planner model unavailable (%s), using local interpretation.", type(exc).__name__)
-                intent = interpret_locally(message, plan, today)
+                intent = interpret_locally(message, plan, today, history)
             proposal, reply = propose_adjustment(plan, intent, today, minute)
             with closing(_connect()) as connection, connection:
                 connection.execute("BEGIN IMMEDIATE")

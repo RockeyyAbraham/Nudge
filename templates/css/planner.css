@@ -123,7 +123,6 @@
 }
 .exam-card-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 5px; }
 .exam-type { color: #ffb2bf; font-size: 9px; font-weight: 750; text-transform: uppercase; }
-.exam-code { color: #ffcad3; font-size: 10px; overflow-wrap: anywhere; }
 .time-body { position: relative; }
 .time-axis, .time-lane { position: relative; height: calc(var(--hour) * 24); border-right: 1px solid var(--line); }
 .time-axis { background: #1c1d20; }

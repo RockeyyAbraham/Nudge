@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -184,6 +184,40 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(undone.json["tasks"], created.json["tasks"])
 
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_automatic_study_protects_nights_meals_and_breaks_under_exam_pressure(self):
+        today = datetime.now(timezone.utc).date()
+        exam = (today + timedelta(days=2)).isoformat()
+        plan = self.call("PUT", version=0, today=today.isoformat(), minute=3, settings={
+            "daily_minutes": 720, "revision_percent": 0, "preferred_start": 1320,
+            "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": exam,
+                          "topics": [f"Topic {number}" for number in range(24)]}],
+        }).json
+        replanned = self.call("POST", "/replan", version=plan["version"], today=today.isoformat(), minute=3).json
+        self.assertEqual(replanned["tasks"][0]["start"], 540)
+        self.assertTrue(replanned["unscheduled"])
+        self.assertEqual(
+            sum(task["minutes"] for task in replanned["tasks"]) + sum(item["minutes"] for item in replanned["unscheduled"]),
+            24 * 60,
+        )
+        self.assertTrue(all(task["date"] < exam for task in replanned["tasks"]))
+        self.assert_automatic_study_windows(replanned["tasks"])
+        late = self.call("POST", "/proposal", version=replanned["version"], today=today.isoformat(),
+                         message="I prefer studying after 10 PM")
+        self.assertEqual(late.status_code, 400)
+        self.assertIn("protect your sleep", late.json["message"])
+
+    def assert_automatic_study_windows(self, tasks):
+        last_end = {}
+        for task in sorted(tasks, key=lambda item: (item["date"], item["start"])):
+            self.assertIn(task["kind"], ("Study", "Revision", "Practice"))
+            start, end = task["start"], task["start"] + task["minutes"]
+            self.assertLessEqual(task["minutes"], 60)
+            self.assertTrue(any(opening <= start and end <= closing
+                                for opening, closing in [(540, 750), (810, 1110), (1170, 1290)]), task)
+            self.assertGreaterEqual(start - last_end.get(task["date"], 0), 10, task)
+            last_end[task["date"]] = end
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_agent_answers_from_saved_agenda_without_changing_a_proposal(self):
         today = datetime.now(timezone.utc).date()
         created = self.call("PUT", version=0, today=today.isoformat(), settings={
@@ -192,11 +226,11 @@ class PlannerApiTests(unittest.TestCase):
                           "exam_date": (today + timedelta(days=4)).isoformat(), "topics": ["Recovery"]}],
         }).json
         draft = self.call("POST", "/proposal", version=created["version"], today=today.isoformat(),
-                          minute=600, message="I prefer studying after 10 PM").json["proposal"]
+                          minute=600, message="I prefer studying after 7:30 PM").json["proposal"]
         answer = self.call("POST", "/proposal", version=created["version"], today=today.isoformat(),
                            minute=600, message="What should I study today?")
         self.assertEqual(answer.status_code, 200)
-        self.assertIn("17:00–18:00 · DBMS · Recovery", answer.json["message"])
+        self.assertIn("17:00–18:00 · Databases · Recovery", answer.json["message"])
         self.assertIsNone(answer.json["proposal"])
         self.assertTrue(answer.json["preserve_proposal"])
         self.assertEqual(self.call("GET").json, created)
@@ -218,10 +252,10 @@ class PlannerApiTests(unittest.TestCase):
         }).json
         question = "man we have completed the ml plan right"
         request_data = {"version": created["version"], "today": today.isoformat(), "minute": 600}
-        draft = self.call("POST", "/proposal", message="I prefer studying after 10 PM", **request_data).json["proposal"]
+        draft = self.call("POST", "/proposal", message="I prefer studying after 7:30 PM", **request_data).json["proposal"]
         response = self.call("POST", "/proposal", message=question, **request_data)
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Machine Learning: 0 of 1", response.json["message"])
+        self.assertIn("You've checked off 0 of 1 session for Machine Learning", response.json["message"])
         self.assertNotIn("Artificial Intelligence", response.json["message"])
         self.assertIsNone(response.json["proposal"])
         self.assertTrue(response.json["preserve_proposal"])
@@ -231,12 +265,100 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(self.call("GET").json, created)
         self.assertEqual(self.call("POST", "/proposal/accept", token=draft["token"], **request_data).status_code, 200)
         plan = self.call("GET").json
-        task = next(task for task in plan["tasks"] if task["code"] == "PCCST503")
-        completed = self.call("PATCH", f"/tasks/{task['id']}", version=plan["version"], completed=True).json
+        completed = plan
+        for task in plan["tasks"]:
+            if task["code"] == "PCCST503":
+                completed = self.call("PATCH", f"/tasks/{task['id']}", version=completed["version"], completed=True).json
         request_data["version"] = completed["version"]
         response = self.call("POST", "/proposal", message=question, **request_data)
-        self.assertEqual(response.json["message"], "The only saved session for Machine Learning is marked complete.")
+        self.assertIn("You've checked off every session for Machine Learning", response.json["message"])
         self.assertEqual(self.call("GET").json, completed)
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_agent_counts_syllabus_modules_and_understands_a_follow_up(self):
+        today = datetime.now(timezone.utc).date()
+        exam = today + timedelta(days=30)
+        plan = self.call("PUT", version=0, today=today.isoformat(), settings={
+            "daily_minutes": 90, "revision_percent": 20, "preferred_start": 1020,
+            "subjects": [
+                {"name": "Machine Learning", "code": "PCCST503", "exam_date": exam.isoformat(), "module_count": 2},
+                {"name": "Artificial Intelligence", "code": "PECST522", "topics": ["Search"]},
+            ],
+        }).json
+        study = [task for task in plan["tasks"] if task["kind"] == "Study"]
+        self.assertTrue(any(task["minutes"] < 60 for task in study if task["topic"].startswith("M1")))
+        revision = next(task for task in plan["tasks"] if task["kind"] == "Revision"
+                        and task["topic"].startswith("M2"))
+        for task in [*(task for task in study if task["topic"].startswith("M1")), revision]:
+            plan = self.call("PATCH", f"/tasks/{task['id']}", version=plan["version"], completed=True).json
+
+        question = f"man how many moddules we completed of ml before the exam on {exam:%d %B}"
+        request_data = {"version": plan["version"], "today": today.isoformat(), "minute": 600}
+        draft = self.call("POST", "/proposal", message="I prefer studying after 7:30 PM", **request_data).json["proposal"]
+        reply = self.call("POST", "/proposal", message=question, **request_data).json
+        self.assertIn("Machine Learning exam", reply["message"])
+        self.assertIn("you've finished 1 of the 2 modules", reply["message"])
+        self.assertIn("One more module has enough study time on the calendar", reply["message"])
+        self.assertIn("Module 2: 0/", reply["message"])
+        follow_up = self.call("POST", "/proposal", message="how many modules covered", history=[
+            {"role": "user", "content": question}, {"role": "assistant", "content": reply["message"]},
+        ], **request_data).json
+        self.assertEqual(follow_up, reply)
+        self.assertTrue(reply["preserve_proposal"])
+        self.assertEqual(self.call("GET").json, plan)
+        ambiguous = self.call("POST", "/proposal", message="How many modules are covered?", **request_data).json
+        self.assertIn("Which subject", ambiguous["message"])
+        manual = self.call("POST", "/proposal", message="How many AI modules are covered?", **request_data).json
+        self.assertIn("aren't linked to syllabus modules", manual["message"])
+        with patch("routes.planner._today", return_value=today + timedelta(days=14)):
+            missed = self.call("POST", "/proposal", message=question, **request_data).json
+        self.assertIn("One module still needs more study time scheduled", missed["message"])
+        self.assertEqual(self.call("POST", "/proposal/accept", token=draft["token"], **request_data).status_code, 200)
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_agent_moves_all_requested_dates_before_the_exam_after_acceptance(self):
+        start = date(2026, 12, 19)
+        today = start + timedelta(days=1)
+        with patch("routes.planner._today", return_value=start):
+            plan = self.call("PUT", version=0, settings={
+                "daily_minutes": 120, "revision_percent": 0, "preferred_start": 1020,
+                "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
+                              "topics": [f"Topic {number}" for number in range(1, 7)]}],
+            }).json
+            completed = plan["tasks"][0]
+            plan = self.call("PATCH", f"/tasks/{completed['id']}", version=plan["version"], completed=True).json
+        with patch("routes.planner._today", return_value=today):
+            data = {"version": plan["version"], "minute": 8}
+            original = ("man i lost 2 days there was a important function so lost 19th and 20th decmeber topics "
+                        "so i am curently laggin in ml can u retsurtcure our plan to finsih my plan beofr ethe ml exam")
+            draft = self.call("POST", "/proposal", message=original, **data).json
+            self.assertIn("Dec 19 and Dec 20", draft["message"])
+            self.assertIn("Apply it", draft["message"])
+            future = draft["proposal"]["tasks"]
+            self.assertTrue(any(task["id"] == completed["id"] and task["completed"] for task in future))
+            self.assertTrue(all("2026-12-20" < task["date"] < "2026-12-28" for task in future if not task["completed"]))
+            self.assert_automatic_study_windows(future)
+            self.assertEqual(len(future), len(plan["tasks"]))
+            self.assertEqual(draft["proposal"]["focus_date"], "2026-12-20")
+            self.assertEqual(draft["proposal"]["constraints"]["daily_limits"], {"2026-12-20": 0})
+            self.assertEqual(self.call("GET").json, plan)
+            self.assertEqual(self.call("POST", "/proposal/reject", token=draft["proposal"]["token"], **data).status_code, 200)
+            self.assertEqual(self.call("GET").json, plan)
+
+            follow_up = self.call("POST", "/proposal", message="i told you i cannot do both 19 and 20",
+                                  history=[{"role": "user", "content": original}], **data).json
+            self.assertIn("Dec 19 and Dec 20", follow_up["message"])
+            single = self.call("POST", "/proposal", **data, message=(
+                "i cannot do december 20 move the plans from that date to other dya but before ml exam on december 28"
+            )).json
+            self.assertNotIn("Dec 28", single["message"])
+            self.assertTrue(all(task["date"] != "2026-12-20" for task in single["proposal"]["tasks"]))
+            applied = self.call("POST", "/proposal/accept", token=single["proposal"]["token"], **data)
+            self.assertEqual(applied.status_code, 200)
+            self.assertEqual(self.call("GET").json, applied.json)
+            for task in plan["tasks"]:
+                if task["date"] != "2026-12-20":
+                    self.assertIn(task, applied.json["tasks"])
 
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_proposal_requires_confirmation_and_current_version(self):
@@ -248,7 +370,7 @@ class PlannerApiTests(unittest.TestCase):
         }).json
         completed = self.call("PATCH", f"/tasks/{plan['tasks'][0]['id']}", version=1, completed=True).json
         draft = self.call("POST", "/proposal", version=2, today=today.isoformat(),
-                          message="I prefer studying after 10 PM")
+                          message="I prefer studying after 7:30 PM")
         self.assertEqual(draft.status_code, 200, draft.get_data(as_text=True))
         proposal = draft.json["proposal"]
         self.assertEqual(self.call("GET").json, completed)
@@ -257,12 +379,12 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/proposal/reject", version=2, token=proposal["token"]).status_code, 200)
         self.assertEqual(self.call("POST", "/proposal/accept", version=2, token=proposal["token"]).status_code, 409)
         proposal = self.call("POST", "/proposal", version=2, today=today.isoformat(),
-                             message="I prefer studying after 10 PM").json["proposal"]
+                             message="I prefer studying after 7:30 PM").json["proposal"]
         accepted = self.call("POST", "/proposal/accept", version=2, token=proposal["token"])
         self.assertEqual(accepted.status_code, 200)
-        self.assertEqual(accepted.json["settings"]["preferred_start"], 1320)
+        self.assertEqual(accepted.json["settings"]["preferred_start"], 1170)
         self.assertIn(completed["tasks"][0], accepted.json["tasks"])
-        self.assertTrue(all(task["start"] >= 1320 for task in accepted.json["tasks"] if not task["completed"]))
+        self.assertTrue(all(task["start"] >= 1170 for task in accepted.json["tasks"] if not task["completed"]))
         self.assertEqual(self.call("POST", "/proposal/accept", version=2, token=proposal["token"]).status_code, 409)
 
 

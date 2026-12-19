@@ -18,6 +18,14 @@ const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "num
 const fullDate = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 const monthDate = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const subjectShortNames = new Map([
+    ["machine learning", "ML"],
+    ["artificial intelligence", "AI"],
+    ["database management system", "DBMS"],
+    ["database management systems", "DBMS"],
+    ["database systems", "DBMS"],
+    ["operating systems", "OS"],
+]);
 let selected = new Date();
 let view = mobile.matches ? "day" : "week";
 let plan;
@@ -119,6 +127,11 @@ function visible(tasks, day) {
         (!filter || task.kind === "Unavailable" || task.subject_id === filter));
 }
 
+function subjectLabel(subject) {
+    const name = subject.name.trim();
+    return subjectShortNames.get(name.toLowerCase()) || name;
+}
+
 function session(task, day, changed, removed) {
     const today = key(new Date());
     const missed = !task.completed && task.kind !== "Unavailable" &&
@@ -134,13 +147,15 @@ function session(task, day, changed, removed) {
     item.toggleAttribute("data-preview", changed);
     item.toggleAttribute("data-removed", Boolean(removed));
     item.setAttribute("aria-pressed", String(editing?.id === task.id));
-    const name = [task.code, task.topic].filter(Boolean).join(" · ");
-    item.title = [name, placement({ ...task, date: day }), task.kind, state,
+    const subject = plan?.settings.subjects.find((item) => item.id === task.subject_id);
+    const label = subject ? subjectLabel(subject) : task.code;
+    const name = [label, task.topic].filter(Boolean).join(" · ");
+    item.title = [subject?.name || label, task.topic, placement({ ...task, date: day }), task.kind, state,
         removed ? "Current placement" : ""].filter(Boolean).join(" · ");
     item.setAttribute("aria-label", item.title);
     position(item, task.start, task.minutes);
     if (task.kind !== "Unavailable") color(item, task.subject_id);
-    if (task.minutes >= 27 && task.code) item.append(el("span", task.code, "session-subject"));
+    if (task.minutes >= 27 && label) item.append(el("span", label, "session-subject"));
     item.append(el("strong", task.minutes < 27 ? name : task.topic));
     if (task.minutes >= 27) item.append(el("span", `${clock(task.start)}–${clock(task.start + task.minutes)}`, "session-caption"));
     if (task.minutes >= 45) item.append(el("span", [task.kind, state].filter(Boolean).join(" · "), "session-caption"));
@@ -205,7 +220,6 @@ function calendarDay(day, tasks, month = false) {
             card.title = `${exam.name} exam`;
             const meta = el("span", undefined, "exam-card-meta");
             meta.append(el("span", "Exam", "exam-type"));
-            if (exam.name !== exam.code) meta.append(el("span", exam.code, "exam-code"));
             card.append(meta, el("strong", exam.name));
             cards.append(card);
         }
@@ -258,7 +272,7 @@ function renderCalendar() {
     const filter = $("subject-filter");
     const active = filter.value;
     const subjects = plan?.settings.subjects || [];
-    filter.replaceChildren(new Option("All subjects", ""), ...subjects.map((subject) => new Option(subject.code, subject.id)));
+    filter.replaceChildren(new Option("All subjects", ""), ...subjects.map((subject) => new Option(subjectLabel(subject), subject.id)));
     if (subjects.some((subject) => subject.id === active)) filter.value = active;
     const days = week(selected);
     $("calendar-range").textContent = view === "month" ? monthDate.format(selected) : view === "day"
@@ -287,7 +301,7 @@ function renderCalendar() {
         timeGrid(view === "day" ? [selected] : days, current, tasks, show);
     }
     $("subject-legend").replaceChildren(...subjects.map((subject) => {
-        const dot = el("span", subject.code, "subject-dot");
+        const dot = el("span", subjectLabel(subject), "subject-dot");
         dot.title = subject.name;
         color(dot, subject.id);
         return dot;
@@ -420,8 +434,9 @@ function renderCoverage() {
     const unscheduled = plan?.unscheduled || [];
     $("unscheduled").hidden = !unscheduled.length;
     $("unscheduled-heading").textContent = `${unscheduled.length} items need more study time`;
+    const namesByCode = new Map(subjects.map((subject) => [subject.code, subjectLabel(subject)]));
     $("unscheduled-list").replaceChildren(...unscheduled.map((item) =>
-        el("li", `${item.code} · ${item.topic} · ${duration(item.minutes)} ${item.kind.toLowerCase()}`)));
+        el("li", `${namesByCode.get(item.code) || item.code} · ${item.topic} · ${duration(item.minutes)} ${item.kind.toLowerCase()}`)));
 }
 
 function context() {
@@ -430,9 +445,9 @@ function context() {
         .sort((a, b) => a.exam_date.localeCompare(b.exam_date))[0];
     $("daily-capacity").textContent = plan ? duration(plan.settings.daily_minutes) : "—";
     $("revision-percent").textContent = plan ? `${plan.settings.revision_percent}%` : "—";
-    $("exam-caption").textContent = exam ? `${exam.code} · ${shortDate.format(parse(exam.exam_date))}` : "—";
+    $("exam-caption").textContent = exam ? `${subjectLabel(exam)} · ${shortDate.format(parse(exam.exam_date))}` : "—";
     const suggestions = ["What should I study today?", "How's my progress?", "I only have one hour tomorrow", "Keep Sunday free",
-        exam ? `Prioritize ${exam.code} before my exam` : "I prefer studying after 10 PM"];
+        exam ? `Prioritize ${exam.name} before my exam` : "I prefer studying after 5 PM"];
     $("agent-suggestions").replaceChildren(...suggestions.map((text) => {
         const button = el("button", text);
         button.type = "button";
@@ -1025,6 +1040,12 @@ function addMessage(role, text, persist = true) {
     return item;
 }
 
+$("agent-message").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    agent.requestSubmit();
+});
+
 agent.addEventListener("submit", async (event) => {
     event.preventDefault();
     const input = $("agent-message");
@@ -1033,7 +1054,7 @@ agent.addEventListener("submit", async (event) => {
     const previous = history.slice(-12);
     input.value = "";
     addMessage("user", text);
-    const waiting = addMessage("assistant", "Reviewing your schedule…", false);
+    const waiting = addMessage("assistant", "Let me check…", false);
     busy = true;
     controls();
     try {

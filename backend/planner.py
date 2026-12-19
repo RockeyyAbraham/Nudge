@@ -8,6 +8,10 @@ from syllabus import syllabus_topics
 DEFAULT_SETTINGS = {"daily_minutes": 210, "revision_percent": 20, "subjects": []}
 STUDY_MINUTES = 60
 MIN_BLOCK_MINUTES = 15
+STUDY_BREAK_MINUTES = 10
+# Local study windows leave the night, breakfast, lunch, and dinner free.
+STUDY_WINDOWS = ((9 * 60, 12 * 60 + 30), (13 * 60 + 30, 18 * 60 + 30), (19 * 60 + 30, 21 * 60 + 30))
+LATEST_STUDY_START = STUDY_WINDOWS[-1][1] - MIN_BLOCK_MINUTES
 
 
 def _integer(value, minimum, maximum, label):
@@ -77,21 +81,20 @@ def validate_settings(data, today):
             "preferred_start": start}
 
 
-def _allocate(tasks, subject, topic, kind, minutes, first_day, deadline, windows):
+def allocate_study(tasks, task, minutes, first_day, deadline, find_slot):
+    """Place study blocks with a rest break, keeping an existing ID for the first moved block."""
     day = first_day
+    task_id = task.get("id")
     while minutes and day < deadline:
-        day_key = day.isoformat()
-        for start, end in windows(day):
-            block = min(end - start, minutes)
-            if not minutes or block < min(MIN_BLOCK_MINUTES, minutes):
-                continue
-            tasks.append({
-                "id": str(uuid4()), "date": day_key, "subject_id": subject["id"],
-                "code": subject["code"], "topic": topic, "kind": kind,
-                "start": start, "minutes": block, "completed": False,
-            })
-            minutes -= block
-        day += timedelta(days=1)
+        slot = find_slot(day, min(STUDY_MINUTES, minutes))
+        if slot is None:
+            day += timedelta(days=1)
+            continue
+        start, block = slot
+        tasks.append({**task, "id": task_id or str(uuid4()), "date": day.isoformat(),
+                      "start": start, "minutes": block})
+        task_id = None
+        minutes -= block
     return minutes
 
 
@@ -116,8 +119,8 @@ def build_schedule(settings, existing_tasks, today, constraints=None, minute=0, 
         subject["id"] != priority, subject["exam_date"]))
     revision_work = []
 
-    def windows(day):
-        return available_windows(settings, constraints, tasks, day, today, minute)
+    def study_slot(day, minutes):
+        return available_study_slot(settings, constraints, tasks, day, today, minute, minutes)
 
     for subject in subjects:
         deadline = date.fromisoformat(subject["exam_date"])
@@ -136,11 +139,13 @@ def build_schedule(settings, existing_tasks, today, constraints=None, minute=0, 
         revision_each = (extra + len(subject["topics"]) - 1) // len(subject["topics"])
         for topic in subject["topics"]:
             key = (subject["id"], topic.casefold())
+            task = {"subject_id": subject["id"], "code": subject["code"], "topic": topic,
+                    "kind": "Study", "completed": False}
             remaining = max(0, STUDY_MINUTES - completed.get((*key, "Study"), 0))
             if remaining:
-                remaining = _allocate(tasks, subject, topic, "Study", remaining, today, study_deadline, windows)
+                remaining = allocate_study(tasks, task, remaining, today, study_deadline, study_slot)
             if remaining and study_deadline < revision_start:
-                remaining = _allocate(tasks, subject, topic, "Study", remaining, study_deadline, revision_start, windows)
+                remaining = allocate_study(tasks, task, remaining, study_deadline, revision_start, study_slot)
             if remaining:
                 unscheduled.append({
                     "code": subject["code"], "topic": topic, "minutes": remaining, "kind": "Study",
@@ -158,11 +163,13 @@ def build_schedule(settings, existing_tasks, today, constraints=None, minute=0, 
         if study_date:
             start = max(start, date.fromisoformat(study_date))
 
-        def revision_windows(day):
+        def revision_slot(day, minutes):
             after = study_end if day.isoformat() == study_date else 0
-            return available_windows(settings, constraints, tasks, day, today, minute, after)
+            return available_study_slot(settings, constraints, tasks, day, today, minute, minutes, after)
 
-        remaining = _allocate(tasks, subject, topic, "Revision", remaining, start, deadline, revision_windows)
+        task = {"subject_id": subject["id"], "code": subject["code"], "topic": topic,
+                "kind": "Revision", "completed": False}
+        remaining = allocate_study(tasks, task, remaining, start, deadline, revision_slot)
         if remaining:
             unscheduled.append({
                 "code": subject["code"], "topic": topic, "minutes": remaining, "kind": "Revision",
@@ -223,29 +230,34 @@ def capacity(settings, constraints, day):
     return min(settings["daily_minutes"], constraints.get("daily_limits", {}).get(day.isoformat(), 1440))
 
 
-def available_windows(settings, constraints, tasks, day, today, minute=0, after=0):
+def available_study_slot(settings, constraints, tasks, day, today, minute, requested, after=0):
     relevant = [task for task in tasks if occurs(task, day)]
     remaining = capacity(settings, constraints, day) - sum(
         task["minutes"] for task in relevant if task["kind"] != "Unavailable")
-    if remaining <= 0:
-        return
-    preferred = settings.get("preferred_start")
-    lower = max(minute if day == today else 0, after, preferred or 0)
-    # With no preference, use the current time as the first choice on future days.
-    first = max(lower, minute)
-    ranges = [(first, 1440), (lower, first)]
-    busy = sorted((task["start"], task["start"] + task["minutes"]) for task in relevant)
-    for start, end in ranges:
+    minimum = min(MIN_BLOCK_MINUTES, requested)
+    if remaining < minimum:
+        return None
+    preferred = settings.get("preferred_start") or 0
+    # Older plans could save preferences after the protected overnight cutoff.
+    lower = max(minute if day == today else 0, after, preferred if preferred <= LATEST_STUDY_START else 0)
+    busy = []
+    for task in relevant:
+        rest = 0 if task["kind"] == "Unavailable" else STUDY_BREAK_MINUTES
+        busy.append((task["start"] - rest, task["start"] + task["minutes"] + rest))
+    busy.sort()
+    best = None
+    for opening, end in STUDY_WINDOWS:
+        start = max(opening, lower)
         for occupied_start, occupied_end in busy + [(end, end)]:
+            length = min(occupied_start, end, start + requested, start + remaining) - start
+            if length == requested:
+                return start, length
+            if length >= minimum and (best is None or length > best[1]):
+                best = start, length
             if occupied_start >= end:
-                occupied_start = end
-            stop = min(occupied_start, start + remaining)
-            if stop > start:
-                yield start, stop
-                remaining -= stop - start
-            if occupied_start >= end or remaining <= 0:
                 break
             start = max(start, occupied_end)
+    return best
 
 
 def calendar_task(data, settings, existing=None):
