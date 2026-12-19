@@ -596,10 +596,11 @@
 </main>
 
 <script src="js/profile-curriculum.js"></script>
+<script src="/js/session.js"></script>
 <script>
     initVividCanvas('vivid-canvas');
 
-    const API_BASE = "http://localhost:5000/api/auth";
+    const API_BASE = "/api/auth";
     const sessionToken = localStorage.getItem("nudge_session_token");
 
     if (!sessionToken) {
@@ -659,14 +660,14 @@
     const electiveId = (semester, slot) => `elective-${semester}-${slot.replace("/", "-").toLowerCase()}`;
 
     const electiveRequest = async (semester, electives) => {
-        const headers = { Authorization: `Bearer ${sessionToken}` };
+        const headers = {};
         const options = { headers };
         if (electives) {
             headers["Content-Type"] = "application/json";
             options.method = "PUT";
             options.body = JSON.stringify({ electives });
         }
-        const response = await fetch(`/api/planner/electives/${semester}`, options);
+        const response = await NudgeSession.fetch(`/api/planner/electives/${semester}`, options);
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.message || "Couldn’t load or save electives.");
         return result.electives;
@@ -960,9 +961,7 @@
 
     const loadProfile = async () => {
         try {
-            const response = await fetch(`${API_BASE}/me`, {
-                headers: { "Authorization": `Bearer ${sessionToken}` }
-            });
+            const response = await NudgeSession.fetch(`${API_BASE}/me`);
             const data = await response.json().catch(() => ({}));
 
             if (!response.ok || !data || data.status !== "success") {
@@ -1057,11 +1056,10 @@
 
         setLoading(saveProfileBtn, true, "Saving...");
         try {
-            const response = await fetch(`${API_BASE}/update-profile`, {
+            const response = await NudgeSession.fetch(`${API_BASE}/update-profile`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    "Authorization": `Bearer ${sessionToken}`
                 },
                 body: JSON.stringify({ full_name: fullName, university, semester })
             });
@@ -1145,11 +1143,10 @@
 
         setLoading(savePasswordBtn, true, "Updating...");
         try {
-            const response = await fetch(`${API_BASE}/change-password`, {
+            const response = await NudgeSession.fetch(`${API_BASE}/change-password`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    "Authorization": `Bearer ${sessionToken}`
                 },
                 body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
             });
@@ -1172,15 +1169,10 @@
     // ---- Sign out ----------------------------------------------------------
     document.getElementById("logout-btn").addEventListener("click", async () => {
         try {
-            await fetch(`${API_BASE}/logout`, {
-                method: "POST",
-                headers: { "Authorization": `Bearer ${sessionToken}` }
-            });
+            await NudgeSession.logout();
         } catch (error) {
             // Ignore network errors on logout — clear the local session regardless
         } finally {
-            localStorage.removeItem("nudge_session_token");
-            localStorage.removeItem("nudge_user_id");
             window.location.href = "login.html";
         }
     });

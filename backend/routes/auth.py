@@ -3,7 +3,7 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 from flask import Blueprint, jsonify, redirect, request
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 env_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '.env'))
 load_dotenv(env_path)
@@ -24,6 +24,35 @@ except Exception as e:
     print(f"ERROR: Failed to initialize auth.py public client: {e}")
 
 auth_bp = Blueprint('auth', __name__)
+REFRESH_COOKIE = "nudge_refresh"
+AUTH_COOKIE_PATH = "/api/auth"
+
+
+def _session_client():
+    return create_client(supabase_url, supabase_key,
+                         options=ClientOptions(auto_refresh_token=False, persist_session=True))
+
+
+def _session_response(session, **payload):
+    response = jsonify({"status": "success", "session_token": _session_token(session), **payload})
+    response.headers["Cache-Control"] = "no-store"
+    refresh_token = _value(session, "refresh_token")
+    if refresh_token:
+        response.set_cookie(REFRESH_COOKIE, refresh_token, httponly=True, secure=request.is_secure,
+                            samesite="Lax", path=AUTH_COOKIE_PATH)
+    else:
+        response.delete_cookie(REFRESH_COOKIE, path=AUTH_COOKIE_PATH)
+    return response
+
+
+@auth_bp.before_request
+def _protect_session_requests():
+    if request.method == "POST" and request.endpoint in {
+        "auth.login", "auth.verify_otp", "auth.refresh", "auth.oauth_session", "auth.logout",
+    }:
+        origin = request.headers.get("Origin")
+        if origin and origin != request.host_url.rstrip("/"):
+            return _json_error("Use the Nudge site to manage your session.", 403)
 
 
 def _auth_payload(response):
@@ -188,7 +217,8 @@ def verify_otp():
         if not email or not token:
             return _json_error("Email and OTP are required", 400)
 
-        response = supabase.auth.verify_otp({
+        client = _session_client()
+        response = client.auth.verify_otp({
             "email": email,
             "token": token,
             "type": "signup",
@@ -199,10 +229,8 @@ def verify_otp():
             return _json_error("Invalid or expired OTP", 401)
 
         user_id = _value(user, "id")
-        session_token = _session_token(session)
-
         service_client = _service_supabase()
-        client_to_use = service_client if service_client else supabase
+        client_to_use = service_client if service_client else client
         try:
             client_to_use.table("profiles").insert({
                 "id": user_id,
@@ -214,13 +242,8 @@ def verify_otp():
             if "duplicate" not in err_msg and "already exists" not in err_msg and "23505" not in err_msg:
                 raise profile_err
 
-        return jsonify({
-            "status": "success",
-            "message": "OTP verified successfully",
-            "redirect": "profilecompletion",
-            "session_token": session_token,
-            "user_id": user_id,
-        }), 200
+        return _session_response(session, message="OTP verified successfully",
+                                 redirect="profilecompletion", user_id=user_id)
     except Exception as error:
         error_message = str(error).lower()
         if "duplicate" in error_message or "already exists" in error_message or "23505" in error_message:
@@ -262,8 +285,9 @@ def login():
         if not email or not password:
             return _json_error("Email and password are required", 400)
 
+        client = _session_client()
         try:
-            response = supabase.auth.sign_in_with_password({
+            response = client.auth.sign_in_with_password({
                 "email": email,
                 "password": password,
             })
@@ -293,10 +317,8 @@ def login():
             return _json_error("Incorrect password", 401)
 
         user_id = _value(user, "id")
-        session_token = _session_token(session)
-
         profile_response = (
-            supabase.table("profiles")
+            client.table("profiles")
             .select("profile_completed")
             .eq("id", user_id)
             .execute()
@@ -309,31 +331,63 @@ def login():
 
         redirect = "dashboard" if profile_completed else "profilecompletion"
 
-        return jsonify({
-            "status": "success",
-            "message": "Login successful",
-            "redirect": redirect,
-            "session_token": session_token,
-            "user_id": user_id,
-        }), 200
+        return _session_response(session, message="Login successful", redirect=redirect, user_id=user_id)
     except Exception as error:
         return _json_error(_safe_error_message(error), 400)
 
 
-@auth_bp.route('/logout', methods=['POST'])
-def logout():
+def _renew_session(refresh_token, access_token=None):
+    if config_error := _require_supabase():
+        return config_error
     try:
-        config_error = _require_supabase()
-        if config_error:
-            return config_error
-
-        supabase.auth.sign_out()
-        return jsonify({
-            "status": "success",
-            "message": "Logged out successfully",
-        }), 200
+        client = _session_client()
+        original = client.auth.get_user(access_token).user if access_token else None
+        user, session = _auth_payload(client.auth.refresh_session(refresh_token))
+        if (user and _session_token(session) and _value(session, "refresh_token")
+                and (not access_token or (original and _value(original, "id") == _value(user, "id")))):
+            return _session_response(session, user_id=_value(user, "id"))
     except Exception as error:
-        return _json_error(_safe_error_message(error), 400)
+        if getattr(error, "status", None) not in (400, 401, 403):
+            return _json_error("Session renewal is temporarily unavailable. Try again.", 503)
+    response = jsonify({"status": "error", "message": "Your session has expired. Sign in to continue."})
+    if not access_token:
+        response.delete_cookie(REFRESH_COOKIE, path=AUTH_COOKIE_PATH)
+    return response, 401
+
+
+@auth_bp.post("/refresh")
+def refresh():
+    token = request.cookies.get(REFRESH_COOKIE)
+    if not token:
+        return _json_error("Your session has expired. Sign in to continue.", 401)
+    return _renew_session(token)
+
+
+@auth_bp.post("/oauth-session")
+def oauth_session():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _json_error("Missing sign-in credentials.", 400)
+    access, refresh_token = data.get("access_token"), data.get("refresh_token")
+    if not all(isinstance(token, str) and token for token in (access, refresh_token)):
+        return _json_error("Missing sign-in credentials.", 400)
+    return _renew_session(refresh_token, access)
+
+
+@auth_bp.post("/logout")
+def logout():
+    token = request.cookies.get(REFRESH_COOKIE)
+    if token and supabase:
+        try:
+            client = _session_client()
+            client.auth.refresh_session(token)
+            client.auth.sign_out({"scope": "local"})
+        except Exception:
+            # Clear this browser even when the provider cannot revoke its session.
+            pass
+    response = jsonify({"status": "success", "message": "Logged out successfully"})
+    response.delete_cookie(REFRESH_COOKIE, path=AUTH_COOKIE_PATH)
+    return response
 
 
 @auth_bp.route('/me', methods=['GET'])
@@ -343,19 +397,9 @@ def me():
         if config_error:
             return config_error
 
-        auth_header = request.headers.get("Authorization")
-        if not auth_header:
-            return _json_error("Missing Authorization header", 401)
-
-        token = auth_header.removeprefix("Bearer ").strip()
-        if not token:
-            return _json_error("Missing session token", 401)
-
-        response = supabase.auth.get_user(token)
-        user = getattr(response, "user", None)
-
-        if not user:
-            return _json_error("Invalid session token", 401)
+        user, error_response = _get_user_from_bearer(request)
+        if error_response:
+            return error_response
 
         user_id = _value(user, "id")
 
@@ -384,8 +428,8 @@ def me():
                 "profile_completed": bool(profile.get("profile_completed", False)),
             },
         }), 200
-    except Exception as error:
-        return _json_error(f"Unauthorized: {str(error)}", 401)
+    except Exception:
+        return _json_error("Your profile is temporarily unavailable. Try again.", 503)
 
 
 def _get_user_from_bearer(request):
@@ -402,7 +446,12 @@ def _get_user_from_bearer(request):
     if not token:
         return None, _json_error("Missing session token", 401)
 
-    response = supabase.auth.get_user(token)
+    try:
+        response = supabase.auth.get_user(token)
+    except Exception as error:
+        if getattr(error, "status", None) in (400, 401, 403):
+            return None, _json_error("Your session has expired. Sign in to continue.", 401)
+        return None, _json_error("Sign-in verification is temporarily unavailable.", 503)
     user = getattr(response, "user", None)
 
     if not user:
@@ -512,19 +561,9 @@ def complete_profile():
         if config_error:
             return config_error
 
-        auth_header = request.headers.get("Authorization")
-        if not auth_header:
-            return _json_error("Missing Authorization header", 401)
-
-        token = auth_header.removeprefix("Bearer ").strip()
-        if not token:
-            return _json_error("Missing session token", 401)
-
-        response = supabase.auth.get_user(token)
-        user = getattr(response, "user", None)
-
-        if not user:
-            return _json_error("Invalid session token", 401)
+        user, error_response = _get_user_from_bearer(request)
+        if error_response:
+            return error_response
 
         user_id = _value(user, "id")
 

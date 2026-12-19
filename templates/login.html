@@ -217,7 +217,7 @@
                 delay: 0.15
             });
 
-            const API_BASE = "http://localhost:5000/api/auth";
+            const API_BASE = "/api/auth";
             const loginForm = document.getElementById("login-form");
             const loginSubtext = document.getElementById("login-subtext");
             const emailField = document.getElementById("email-field");
@@ -317,7 +317,8 @@
                 }
 
                 const params = new URLSearchParams(window.location.hash.slice(1));
-                const accessToken = params.get("access_token");
+                let accessToken = params.get("access_token");
+                const refreshToken = params.get("refresh_token");
                 const oauthError = params.get("error_description") || params.get("error");
 
                 history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -333,6 +334,12 @@
                 loginSubtext.textContent = "Signing you in with Google…";
 
                 try {
+                    if (refreshToken) {
+                        const session = await requestJson("/oauth-session", {
+                            access_token: accessToken, refresh_token: refreshToken,
+                        });
+                        accessToken = session.session_token;
+                    }
                     const meResponse = await fetch(`${API_BASE}/me`, {
                         headers: { "Authorization": `Bearer ${accessToken}` }
                     });

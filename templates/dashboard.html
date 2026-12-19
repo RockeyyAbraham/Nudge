@@ -204,19 +204,18 @@
 
 </main>
 
+<script src="/js/session.js"></script>
 <script>
     initVividCanvas('vivid-canvas');
 
     // Guard: require a session, require a completed profile, hydrate the greeting name
-    const API_BASE = "http://localhost:5000/api/auth";
+    const API_BASE = "/api/auth";
     const sessionToken = localStorage.getItem("nudge_session_token");
 
     if (!sessionToken) {
         window.location.href = "login.html";
     } else {
-        fetch(`${API_BASE}/me`, {
-            headers: { "Authorization": `Bearer ${sessionToken}` }
-        })
+        NudgeSession.fetch(`${API_BASE}/me`)
             .then((response) => response.json())
             .then((data) => {
                 if (!data || data.status !== "success") {

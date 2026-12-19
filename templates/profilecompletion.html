@@ -121,6 +121,7 @@
 
 </div>
 
+<script src="/js/session.js"></script>
 <script>
     window.addEventListener('DOMContentLoaded', () => {
         initVividCanvas('vivid-canvas');
@@ -143,7 +144,7 @@
             delay: 0.15
         });
 
-        const API_BASE = "http://localhost:5000/api/auth";
+        const API_BASE = "/api/auth";
         const form = document.getElementById("profile-form");
         const fullNameInput = document.getElementById("full-name-input");
         const universityInput = document.getElementById("university-input");
@@ -191,11 +192,10 @@
             completeBtn.classList.add("opacity-70", "cursor-not-allowed");
 
             try {
-                const response = await fetch(`${API_BASE}/complete-profile`, {
+                const response = await NudgeSession.fetch(`${API_BASE}/complete-profile`, {
                     method: "POST",
                     headers: {
                         "Content-Type": "application/json",
-                        "Authorization": `Bearer ${sessionToken}`
                     },
                     body: JSON.stringify({
                         full_name: fullName,

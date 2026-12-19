@@ -331,15 +331,18 @@ async function request(path = "", method = "GET", data = {}) {
         $("settings-signin").hidden = false;
         throw new Error("Sign in to create and save your study plan.");
     }
-    const options = { method, headers: { Authorization: `Bearer ${token}` } };
+    const options = { method, headers: {} };
     if (method !== "GET") {
         options.headers["Content-Type"] = "application/json";
         options.body = JSON.stringify({ version: plan.version, today: key(new Date()), minute: minute(), ...data });
     }
-    const response = await fetch(`/api/planner${path}`, options);
+    const response = await NudgeSession.fetch(`/api/planner${path}`, options);
     if (response.status === 401) {
         $("planner-signin").hidden = false;
         $("settings-signin").hidden = false;
+    } else if (response.ok) {
+        $("planner-signin").hidden = true;
+        $("settings-signin").hidden = true;
     }
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -585,9 +588,7 @@ async function populateSemesterCourses(placeholder) {
     const source = $("exam-course-source");
     source.textContent = "Loading courses from your Profile…";
     try {
-        const response = await fetch("/api/auth/me", {
-            headers: { Authorization: `Bearer ${localStorage.getItem("nudge_session_token")}` },
-        });
+        const response = await NudgeSession.fetch("/api/auth/me");
         if (!response.ok) throw new Error("Profile unavailable.");
         const { profile } = await response.json();
         if (!placeholder.isConnected) return;
