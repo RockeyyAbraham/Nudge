@@ -14,6 +14,18 @@ STUDY_WINDOWS = ((9 * 60, 12 * 60 + 30), (13 * 60 + 30, 18 * 60 + 30), (19 * 60 
 LATEST_STUDY_START = STUDY_WINDOWS[-1][1] - MIN_BLOCK_MINUTES
 
 
+def remove_exam(plan, subject_id, include_manual=False):
+    """Clear a scheduled exam and its pending work while preserving study history."""
+    subject = next((item for item in plan["settings"]["subjects"] if item["id"] == subject_id), None)
+    if not subject or not subject["exam_date"]:
+        raise LookupError
+    subject["exam_date"] = None
+    plan["tasks"] = [task for task in plan["tasks"] if task["subject_id"] != subject_id or task["completed"]
+                     or (task.get("manual") and not include_manual)]
+    plan["unscheduled"] = [item for item in plan["unscheduled"] if item["code"] != subject["code"]]
+    plan.get("constraints", {}).get("revision_targets", {}).pop(subject_id, None)
+
+
 def _integer(value, minimum, maximum, label):
     if type(value) is not int or not minimum <= value <= maximum:
         raise ValueError(f"{label} must be between {minimum} and {maximum}.")

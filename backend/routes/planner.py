@@ -8,7 +8,7 @@ from uuid import uuid4
 from flask import Blueprint, current_app, jsonify, request
 
 from coach import READ_ONLY_ACTIONS, interpret, interpret_locally, propose_adjustment
-from planner import (DEFAULT_SETTINGS, build_schedule, calendar_task, timed_tasks,
+from planner import (DEFAULT_SETTINGS, build_schedule, calendar_task, remove_exam, timed_tasks,
                      validate_placement, validate_settings)
 from routes.auth import _get_user_from_bearer, _require_supabase, _value
 from syllabus import syllabus_summary
@@ -163,12 +163,13 @@ def _profile_electives(user_id, semester):
 @planner_bp.post("/replan")
 @planner_bp.patch("/tasks/<task_id>")
 @planner_bp.delete("/tasks/<task_id>")
+@planner_bp.delete("/exams/<subject_id>")
 @planner_bp.post("/tasks")
 @planner_bp.post("/undo")
 @planner_bp.post("/proposal")
 @planner_bp.post("/proposal/accept")
 @planner_bp.post("/proposal/reject")
-def study_plan(task_id=None, semester=None, course_code=None):
+def study_plan(task_id=None, semester=None, course_code=None, subject_id=None):
     if not request.headers.get("Authorization", "").startswith("Bearer "):
         return _error("Sign in to use your study planner.", 401)
     if config_error := _require_supabase():
@@ -228,7 +229,7 @@ def study_plan(task_id=None, semester=None, course_code=None):
                 connection.execute("BEGIN IMMEDIATE")
                 if _read(connection, user_id)["version"] != data["version"]:
                     raise PlanConflict
-                if intent["action"] in READ_ONLY_ACTIONS:
+                if intent["action"] in READ_ONLY_ACTIONS or (intent["action"] == "delete_exam" and not proposal):
                     return jsonify({"message": reply, "proposal": None, "preserve_proposal": True})
                 connection.execute("DELETE FROM planner_proposals WHERE user_id = ?", (user_id,))
                 if not proposal:
@@ -266,6 +267,9 @@ def study_plan(task_id=None, semester=None, course_code=None):
                 for key in _snapshot(plan):
                     del plan[key]
                 plan.update(previous)
+        elif subject_id is not None:
+            def update(plan, _connection):
+                remove_exam(plan, subject_id)
         elif task_id is not None or action == "/tasks":
             def update(plan, _connection):
                 tasks = timed_tasks(plan["tasks"])
@@ -310,7 +314,8 @@ def study_plan(task_id=None, semester=None, course_code=None):
     except PlanConflict:
         return _error("The plan changed in another tab. Reload it and try again.", 409)
     except LookupError:
-        return _error("This study block is no longer in the plan.", 404)
+        message = "This exam is no longer on the calendar." if subject_id is not None else "This study block is no longer in the plan."
+        return _error(message, 404)
     except ValueError as exc:
         return _error(str(exc), 400)
     except (OSError, sqlite3.Error):

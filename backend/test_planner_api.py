@@ -120,6 +120,45 @@ class PlannerApiTests(unittest.TestCase):
         self.assertTrue(scheduled.json["tasks"])
         self.assertTrue(all(task["date"] < exam for task in scheduled.json["tasks"]))
 
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_exam_deletion_button_and_agent_preserve_unrelated_work_and_support_undo(self):
+        today = datetime.now(timezone.utc).date()
+        exam = (today + timedelta(days=6)).isoformat()
+        plan = self.call("PUT", version=0, today=today.isoformat(), settings={
+            "daily_minutes": 180, "revision_percent": 0,
+            "subjects": [{"name": "DBMS", "code": "PCCST402", "exam_date": exam, "topics": ["Indexes", "Recovery"]},
+                         {"name": "Machine Learning", "code": "PCCST503", "exam_date": exam, "topics": ["Regression"]}],
+        }).json
+        subject_id = plan["settings"]["subjects"][0]["id"]
+        history = next(task for task in plan["tasks"] if task["subject_id"] == subject_id)
+        plan = self.call("PATCH", f"/tasks/{history['id']}", version=plan["version"], completed=True).json
+        plan = self.call("POST", "/tasks", version=plan["version"], task={
+            "kind": "Practice", "topic": "Past paper", "subject_id": subject_id,
+            "date": (today + timedelta(days=1)).isoformat(), "start": 1020, "minutes": 30,
+        }).json
+        path = f"/exams/{subject_id}"
+        self.assertEqual(self.call("DELETE", path, user="bob", version=0).status_code, 404)
+        self.assertEqual(self.call("DELETE", path, version=0).status_code, 409)
+        deleted = self.call("DELETE", path, version=plan["version"]).json
+        self.assertIsNone(deleted["settings"]["subjects"][0]["exam_date"])
+        self.assertEqual(deleted["settings"]["subjects"][1]["exam_date"], exam)
+        self.assertEqual([task["topic"] for task in deleted["tasks"] if task["subject_id"] == subject_id],
+                         [history["topic"], "Past paper"])
+        restored = self.call("POST", "/undo", version=deleted["version"]).json
+        self.assertEqual(restored["tasks"], plan["tasks"])
+        request_data = {"version": restored["version"], "today": today.isoformat()}
+        response = self.call("POST", "/proposal", **request_data,
+                             message="delete the dbms exams and its related session remove it from the claneder").json
+        proposal = response["proposal"]
+        self.assertIn("DBMS exam and 2 unfinished sessions", response["message"])
+        self.assertIsNone(proposal["settings"]["subjects"][0]["exam_date"])
+        self.assertEqual(self.call("GET").json, restored)
+        accepted = self.call("POST", "/proposal/accept", token=proposal["token"], **request_data).json
+        self.assertEqual([task for task in accepted["tasks"] if task["subject_id"] == subject_id],
+                         [{**history, "completed": True}])
+        self.assertEqual([task for task in accepted["tasks"] if task["subject_id"] != subject_id],
+                         [task for task in plan["tasks"] if task["subject_id"] != subject_id])
+
     def test_selected_syllabus_modules_generate_only_their_study_sessions(self):
         today = datetime.now(timezone.utc).date()
         exam = (today + timedelta(days=30)).isoformat()

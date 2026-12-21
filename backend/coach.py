@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 from planner import (
     LATEST_STUDY_START, STUDY_MINUTES, allocate_study, available_study_slot, build_schedule,
-    capacity, reconcile_proposal_ids, timed_tasks, validate_placement,
+    capacity, reconcile_proposal_ids, remove_exam, timed_tasks, validate_placement,
 )
 
 
@@ -223,6 +223,16 @@ def off_dates(prompt, today, history):
 
 def interpret_locally(message, plan, today, history=()):
     prompt = message.lower().replace("’", "'")
+    matches = named_subjects(plan, prompt)
+    subject_id = matches[0]["id"] if len(matches) == 1 else None
+    if (re.search(r"\b(?:delete|remove|cancel|clear|drop)\b"
+                  r"(?:(?!\b(?:sessions?|blocks?|before|after|for)\b).){0,80}\bexams?\b", prompt)
+            and not re.search(r"\b(?:don't|do not|never|without|instead of)\b", prompt)
+            and not prompt.startswith(("what if ", "how do i "))):
+        if subject_id is None:
+            return {"action": "answer", "answer": "Which subject's exam should I remove from your calendar?"}
+        return {"action": "delete_exam", "subject_id": subject_id,
+                "include_manual": bool(re.search(r"\b(?:sessions?|study blocks?)\b", prompt))}
     try:
         blocked = off_dates(prompt, today, history)
     except ValueError:
@@ -248,8 +258,6 @@ def interpret_locally(message, plan, today, history=()):
         if value is None:
             value = int(amount[1])
         minutes = int(value * (60 if amount[2].startswith("h") else 1))
-    matches = named_subjects(plan, prompt)
-    subject_id = matches[0]["id"] if len(matches) == 1 else None
     if re.search(r"\bmod+ules?\b", prompt) and re.search(
         r"\b(?:how many|which|cover(?:ed|age)?|finish(?:ed)?|complet(?:e|ed)|progress)\b", prompt
     ) and not re.search(r"\b(?:plan|schedule|add|move|remove)\s+(?:\d+|a|my|modules?)\b", prompt):
@@ -310,7 +318,7 @@ def interpret_locally(message, plan, today, history=()):
 def interpret(message, history, plan, today, minute):
     local_intent = interpret_locally(message, plan, today, history)
     model_name = os.getenv("NUDGE_GEMINI_MODEL")
-    if (local_intent["action"] in READ_ONLY_ACTIONS or local_intent.get("dates") or not model_name
+    if (local_intent["action"] in READ_ONLY_ACTIONS or local_intent["action"] == "delete_exam" or local_intent.get("dates") or not model_name
             or not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))):
         return local_intent
 
@@ -323,13 +331,14 @@ def interpret(message, history, plan, today, minute):
 
     class Adjustment(BaseModel):
         action: Literal["clarify", "agenda", "progress", "module_progress", "exam_status", "availability", "answer",
-                        "recover", "day_off", "move_evening", "preferred_start", "revision", "prioritize", "limit"]
+                        "recover", "day_off", "move_evening", "preferred_start", "revision", "prioritize", "limit", "delete_exam"]
         date: str | None = None
         dates: list[str] | None = None
         weekday: int | None = None
         minutes: int | None = None
         start: int | None = None
         subject_id: str | None = None
+        include_manual: bool = False
         question: str | None = None
         answer: str | None = None
 
@@ -365,6 +374,10 @@ Use agenda or availability for a date-specific question. Omit the date when they
 For other informational questions or general study advice, use answer and put the reply in answer.
 Use only tool results for student-specific facts. When the subject or request is unclear, use clarify.
 Propose a schedule adjustment only if the student asks for one. Never claim a plan was saved.
+Use delete_exam with the matching saved subject ID when the student asks to remove an exam.
+Use delete_exam only when the exam itself is the target of the request.
+Set include_manual only if they also explicitly ask to remove the associated study sessions.
+Never use an earlier, unrelated request to interpret a short confirmation.
 Use ISO dates and minutes since midnight. For repeating days off set weekday (Monday 0 through Sunday 6).
 Use preferred_start only for a lasting preference, limit for a dated capacity limit and day_off for a date or weekday.
 Use day_off with dates containing every unavailable day when the student gives specific dates.
@@ -416,6 +429,20 @@ def propose_adjustment(plan, intent, today, minute):
     if action == "answer":
         return None, (intent.get("answer") or "What would you like to know about your plan?")[:1800]
     subject_id = intent.get("subject_id")
+    if action == "delete_exam":
+        subject = next((item for item in plan["settings"]["subjects"] if item["id"] == subject_id), None)
+        if not subject:
+            return None, "Which subject's exam should I remove from your calendar?"
+        if not subject["exam_date"]:
+            return None, f"There’s no {subject['name']} exam on your calendar."
+        proposal = {key: deepcopy(plan.get(key, {})) for key in ("settings", "constraints", "tasks", "unscheduled")}
+        remove_exam(proposal, subject_id, intent.get("include_manual", False))
+        count = len(plan["tasks"]) - len(proposal["tasks"])
+        message = f"I can remove the {subject['name']} exam"
+        if count:
+            message += f" and {count} unfinished {'session' if count == 1 else 'sessions'}"
+        message += ". Select Apply changes to save."
+        return {**proposal, "scope": "Exam removal", "message": message, "focus_date": subject["exam_date"]}, message
     if action in {"progress", "module_progress", "exam_status"}:
         subject = next((item for item in plan["settings"]["subjects"] if item["id"] == subject_id), None)
         if subject_id and subject is None:

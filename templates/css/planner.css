@@ -232,7 +232,7 @@
 #retry-syllabus { margin-top: 6px; }
 #exam-edit-subject { font-weight: 700; }
 #exams-form input[readonly] { color: var(--muted); }
-.planner-dialog .exam-actions { justify-content: space-between; }
+.planner-dialog .exam-actions { justify-content: space-between; flex-wrap: wrap; }
 #retry-settings, #settings-signin { margin-top: 8px; }
 #settings-signin { display: inline-block; color: var(--blue); text-decoration: underline; }
 .planner-dialog label { display: grid; gap: 4px; min-width: 0; margin: 8px 0; color: #d5d8df; font-size: 13px; }

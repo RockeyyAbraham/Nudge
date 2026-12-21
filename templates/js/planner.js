@@ -213,7 +213,8 @@ function calendarDay(day, tasks, month = false) {
     if (month) cell.toggleAttribute("data-outside", day.getMonth() !== selected.getMonth());
     cell.append(dateHeader(day, tasks, month));
     const filter = $("subject-filter").value;
-    const exams = (plan?.settings.subjects || []).filter((subject) =>
+    const calendarSettings = preview && proposal ? proposal.settings : plan?.settings;
+    const exams = (calendarSettings?.subjects || []).filter((subject) =>
         subject.exam_date === date && (!filter || subject.id === filter));
     if (exams.length) {
         const cards = el("div", undefined, "exam-cards");
@@ -333,7 +334,7 @@ function notice(message, error = false, target = "planner-status") {
 
 function controls() {
     const disabled = busy || !plan;
-    for (const id of ["add-session", "agent-message", "delete-session",
+    for (const id of ["add-session", "agent-message", "delete-session", "delete-exam",
         "duplicate-session", "accept-proposal", "reject-proposal"]) $(id).disabled = disabled;
     $("replan").disabled = disabled || !plan.settings.subjects.length;
     $("undo").disabled = disabled || !plan.can_undo;
@@ -495,7 +496,11 @@ function renderAgent() {
     $("proposal-scope").textContent = proposal.scope;
     $("proposal-summary").textContent = proposal.message;
     $("preview-proposal").setAttribute("aria-pressed", String(preview));
-    $("proposal-changes").replaceChildren(...changes().map(([old, next]) => {
+    const removedExams = plan.settings.subjects.filter((subject) => subject.exam_date &&
+        !proposal.settings.subjects.some((candidate) => candidate.id === subject.id && candidate.exam_date));
+    const examChanges = removedExams.map((subject) =>
+        el("li", `Remove ${subject.name} exam · ${shortDate.format(parse(subject.exam_date))}`));
+    $("proposal-changes").replaceChildren(...examChanges, ...changes().map(([old, next]) => {
         const info = old && next ? `${placement(old)} → ${placement(next)}`
             : next ? `Added ${placement(next)}` : `Removed ${placement(old)}`;
         const item = el("li");
@@ -746,6 +751,7 @@ function updateExamFields() {
     examDate.required = !subject?.exam_date;
     examDate.value = conflict ? "" : subject?.exam_date || "";
     $("exam-date-hint").hidden = !subject?.exam_date;
+    $("delete-exam").hidden = !subject?.exam_date || Boolean(conflict);
     examsForm.querySelector('button[type="submit"]').textContent = subject?.exam_date ? "Save exam" : "Add exam";
     notice(conflict ? `${subject.code} is already assigned to ${subject.name}. Correct it in Subjects before adding this exam.` : "",
         Boolean(conflict), "exams-status");
@@ -950,6 +956,7 @@ examDate.addEventListener("input", () => {
     controls();
 });
 $("retry-syllabus").addEventListener("click", loadExamSyllabus);
+$("delete-exam").addEventListener("click", () => deleteExam(examCourseMatch(selectedExamCourse())));
 $("close-settings").addEventListener("click", () => settingsDialog.close());
 $("retry-settings").addEventListener("click", loadPlan);
 $("add-session").addEventListener("click", () => openSession(null, key(selected),
@@ -973,6 +980,15 @@ settings.addEventListener("submit", async (event) => {
         focusTime();
     }
 });
+
+async function deleteExam(subject) {
+    if (!subject?.exam_date || busy) return;
+    if (!window.confirm(`Delete the ${subject.name} exam and its unfinished automatic sessions?`)) return;
+    if (await save(`/exams/${encodeURIComponent(subject.id)}`, "DELETE", {}, `${subject.name} exam deleted.`, "exams-status")) {
+        settingsDialog.close();
+    }
+}
+
 examsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!plan || examDate.disabled || (examDate.value && syllabusState)) return;
@@ -992,6 +1008,10 @@ examsForm.addEventListener("submit", async (event) => {
         notice(`${code} is already assigned to ${existing.name}. Correct it in Subjects before adding this exam.`, true, "exams-status");
         return;
     }
+    if (!date) {
+        if (existing?.exam_date) await deleteExam(existing);
+        return;
+    }
     const moduleCount = examModules.disabled ? existing?.module_count : Number(examModules.value) || undefined;
     if (existing && (existing.exam_date || null) === date && existing.module_count === moduleCount) {
         settingsDialog.close();
@@ -1000,12 +1020,11 @@ examsForm.addEventListener("submit", async (event) => {
     const subjects = existing
         ? plan.settings.subjects.map((subject) => subject === existing ? { ...subject, exam_date: date, module_count: moduleCount } : subject)
         : [...plan.settings.subjects, { code, name: course.name || code, exam_date: date, module_count: moduleCount, topics: [] }];
-    const message = date ? (moduleCount ? "Exam saved and study plan built from the selected syllabus modules."
-        : existing?.topics.length ? "Exam saved." : "Exam saved. Add topics in Subjects to generate study sessions.")
-        : "Exam removed.";
+    const message = moduleCount ? "Exam saved and study plan built from the selected syllabus modules."
+        : existing?.topics.length ? "Exam saved." : "Exam saved. Add topics in Subjects to generate study sessions.";
     if (await save("", "PUT", { settings: { ...plan.settings, subjects } }, message, "exams-status")) {
         settingsDialog.close();
-        if (date) selected = parse(date);
+        selected = parse(date);
         renderCalendar();
         focusTime();
     }
