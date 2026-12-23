@@ -2,7 +2,7 @@ import unittest
 from collections import Counter
 from datetime import date
 
-from planner import build_schedule, validate_settings
+from planner.scheduler import build_schedule, validate_settings
 
 
 class PlannerTests(unittest.TestCase):

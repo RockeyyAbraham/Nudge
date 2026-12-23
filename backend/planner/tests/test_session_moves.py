@@ -4,7 +4,7 @@ from datetime import date
 from unittest import TestCase
 from unittest.mock import patch
 
-from coach import interpret, propose_adjustment
+from planner.agent import interpret, propose_adjustment
 
 
 class SessionMoves(TestCase):

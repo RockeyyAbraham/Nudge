@@ -14,10 +14,10 @@ class PlannerApiTests(unittest.TestCase):
         self.addCleanup(app.config.update, dict(app.config))
         app.config["PLANNER_DATABASE"] = Path(database.name) / "planner.sqlite3"
         self.client = app.test_client()
-        configured = patch("routes.planner._require_supabase", return_value=None)
+        configured = patch("planner.api._require_supabase", return_value=None)
         configured.start()
         self.addCleanup(configured.stop)
-        authenticate = patch("routes.planner._get_user_from_bearer", side_effect=self.get_user)
+        authenticate = patch("planner.api._get_user_from_bearer", side_effect=self.get_user)
         authenticate.start()
         self.addCleanup(authenticate.stop)
 
@@ -349,14 +349,14 @@ class PlannerApiTests(unittest.TestCase):
         self.assertIn("Which subject", ambiguous["message"])
         manual = self.call("POST", "/proposal", message="How many AI modules are covered?", **request_data).json
         self.assertIn("aren't linked to syllabus modules", manual["message"])
-        with patch("routes.planner._today", return_value=today + timedelta(days=14)):
+        with patch("planner.api._today", return_value=today + timedelta(days=14)):
             missed = self.call("POST", "/proposal", message=question, **request_data).json
         self.assertIn("One module still needs more study time scheduled", missed["message"])
         self.assertEqual(self.call("POST", "/proposal/accept", token=draft["token"], **request_data).status_code, 200)
 
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_topic_move_across_dates_persists_only_after_acceptance(self):
-        with patch("routes.planner._today", return_value=date(2026, 12, 23)):
+        with patch("planner.api._today", return_value=date(2026, 12, 23)):
             plan = self.call("PUT", version=0, minute=1350, settings={
                 "daily_minutes": 120, "revision_percent": 0,
                 "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
@@ -382,7 +382,7 @@ class PlannerApiTests(unittest.TestCase):
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_agent_moves_only_the_named_time_and_keeps_dinner_protected(self):
         today = date(2026, 12, 23)
-        with patch("routes.planner._today", return_value=today):
+        with patch("planner.api._today", return_value=today):
             plan = self.call("PUT", version=0, minute=1350, settings={
                 "daily_minutes": 180, "revision_percent": 0,
                 "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
@@ -460,7 +460,7 @@ class PlannerApiTests(unittest.TestCase):
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_agent_moves_morning_sessions_only_within_the_requested_date(self):
         today = date(2026, 12, 24)
-        with patch("routes.planner._today", return_value=today):
+        with patch("planner.api._today", return_value=today):
             plan = self.call("PUT", version=0, settings={
                 "daily_minutes": 180, "revision_percent": 0,
                 "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
@@ -515,7 +515,7 @@ class PlannerApiTests(unittest.TestCase):
     def test_agent_moves_all_requested_dates_before_the_exam_after_acceptance(self):
         start = date(2026, 12, 19)
         today = start + timedelta(days=1)
-        with patch("routes.planner._today", return_value=start):
+        with patch("planner.api._today", return_value=start):
             plan = self.call("PUT", version=0, settings={
                 "daily_minutes": 120, "revision_percent": 0, "preferred_start": 1020,
                 "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
@@ -523,7 +523,7 @@ class PlannerApiTests(unittest.TestCase):
             }).json
             completed = plan["tasks"][0]
             plan = self.call("PATCH", f"/tasks/{completed['id']}", version=plan["version"], completed=True).json
-        with patch("routes.planner._today", return_value=today):
+        with patch("planner.api._today", return_value=today):
             data = {"version": plan["version"], "minute": 8}
             original = ("man i lost 2 days there was a important function so lost 19th and 20th decmeber topics "
                         "so i am curently laggin in ml can u retsurtcure our plan to finsih my plan beofr ethe ml exam")

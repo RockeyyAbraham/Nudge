@@ -2,7 +2,7 @@ from collections import defaultdict, deque
 from datetime import date, timedelta
 from uuid import UUID, uuid4
 
-from syllabus import syllabus_topics
+from .syllabus import syllabus_topics
 
 
 DEFAULT_SETTINGS = {"daily_minutes": 210, "revision_percent": 20, "subjects": []}

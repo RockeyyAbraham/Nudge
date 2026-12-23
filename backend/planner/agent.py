@@ -1,11 +1,11 @@
-"""Planning entry point for the Coaching Agent."""
+"""Interpret student requests and prepare Planner proposals."""
 import os
 import re
 from collections import defaultdict
 from copy import deepcopy
 from datetime import date, timedelta
 
-from planner import (
+from .scheduler import (
     LATEST_STUDY_START, STUDY_MINUTES, STUDY_WINDOWS, allocate_study, available_study_slot, build_schedule,
     capacity, reconcile_proposal_ids, remove_exam, timed_tasks, validate_placement,
 )

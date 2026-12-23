@@ -7,11 +7,11 @@ from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
 
-from coach import READ_ONLY_ACTIONS, interpret, interpret_locally, propose_adjustment
-from planner import (DEFAULT_SETTINGS, build_schedule, calendar_task, remove_exam, timed_tasks,
+from .agent import READ_ONLY_ACTIONS, interpret, interpret_locally, propose_adjustment
+from .scheduler import (DEFAULT_SETTINGS, build_schedule, calendar_task, remove_exam, timed_tasks,
                      validate_placement, validate_settings)
 from routes.auth import _get_user_from_bearer, _require_supabase, _value
-from syllabus import syllabus_summary
+from .syllabus import syllabus_summary
 
 
 planner_bp = Blueprint("planner", __name__)
