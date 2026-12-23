@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nudge | Quiz</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&amp;family=Inter+Tight:wght@400;500;600;700;800&amp;family=Material+Symbols+Outlined&amp;display=swap">
+    <link rel="stylesheet" href="/assets/vivid/theme.css">
+    <link rel="stylesheet" href="/css/planner.css">
+    <link rel="stylesheet" href="/css/quiz.css">
+    <script src="/js/session.js" defer></script>
+    <script src="/js/profile-curriculum.js" defer></script>
+    <script type="module" src="/js/quiz/main.js"></script>
+</head>
+<body class="vivid-body planner-page quiz">
+    <header class="navbar-vivid is-scrolled planner-nav">
+        <a class="navbar-vivid-brand" href="/dashboard.html">Nudge</a>
+        <nav class="navbar-vivid-links" aria-label="Workspace">
+            <a href="/dashboard.html">Overview</a>
+            <a href="/planner.html">Planner</a>
+            <a href="/coach.html">Coach</a>
+            <a href="/quiz.html" aria-current="page">Quiz</a>
+            <a href="/learn.html">Learn</a>
+            <a href="/progress.html">Progress</a>
+        </nav>
+        <div class="planner-nav-actions">
+            <button type="button" class="planner-notifications" aria-label="Notifications" disabled>
+                <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M5 18h14l-1.5-2V10a5.5 5.5 0 0 0-11 0v6L5 18ZM12 2v2M10 20a2 2 0 0 0 4 0"/>
+                </svg>
+            </button>
+            <a class="planner-avatar font-display-vivid" href="/profile.html" aria-label="Your profile" id="avatar">N</a>
+        </div>
+    </header>
+    <main id="quiz">
+        <nav id="views" aria-label="Quiz workspace">
+            <button data-view="setup" aria-current="page">New quiz</button>
+            <button data-view="history">Previous attempts</button>
+            <button data-view="bank">Revision bank</button>
+        </nav>
+        <div id="notice" role="alert" hidden></div>
+        <div id="busy" role="status" hidden></div>
+        <section id="setup">
+            <div class="row heading">
+                <div><h1>New quiz</h1><p id="context">Loading your curriculum…</p></div>
+                <button id="reset">Reset</button>
+            </div>
+            <div class="split">
+                <section>
+                    <label for="subject">Subject</label>
+                    <select id="subject" disabled><option>Loading subjects…</option></select>
+                    <p id="electives"></p>
+                    <div class="row topics-title"><h2>Syllabus topics</h2><span id="count" aria-live="polite"></span></div>
+                    <div class="selector">
+                        <div class="search"><input id="search" type="search" aria-label="Search modules and topics" placeholder="Search modules and topics…" disabled></div>
+                        <div id="modules" aria-label="Syllabus modules"></div>
+                    </div>
+                    <div class="row selected"><span>Selected topics</span><button id="clear" class="link" disabled>Clear selection</button></div>
+                    <div id="chips"></div>
+                </section>
+                <aside id="config">
+                    <div id="options" hidden>
+                        <fieldset><legend>Quiz mode</legend><div id="modes"></div></fieldset>
+                        <fieldset><legend>Number of questions</legend><div id="counts"></div></fieldset>
+                        <label for="difficulty">Difficulty</label>
+                        <select id="difficulty" disabled></select>
+                    </div>
+                    <div id="offline"><h2>Quiz settings</h2><p id="availability" role="status">Checking quiz availability…</p></div>
+                    <dl id="summary"></dl>
+                    <p id="coverage" role="status"></p>
+                    <button class="primary wide" id="generate" disabled>Generate quiz →</button>
+                </aside>
+            </div>
+        </section>
+        <section id="library" hidden></section>
+        <section id="workspace" hidden></section>
+        <dialog id="confirm">
+            <form method="dialog">
+                <h2>Finish quiz?</h2><p id="finish-summary"></p>
+                <div class="actions"><button value="cancel" autofocus>Keep working</button><button class="primary" value="finish">Submit quiz</button></div>
+            </form>
+        </dialog>
+    </main>
+</body>
+</html>
