@@ -5,13 +5,15 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from planner.agent import interpret, propose_adjustment
+from planner.language import Adjustment
+from pydantic import ValidationError
 
 
 class SessionMoves(TestCase):
     today = date(2026, 12, 23)
 
     def setUp(self):
-        self.original = dict(id="dt", subject_id="ml", kind="Study", completed=False,
+        self.original = dict(id="dt", subject_id="ml", code="PCCST503", kind="Study", completed=False,
                              topic="M2 - Decision Trees and classification", date="2026-12-24",
                              start=540, minutes=60, manual=False)
         self.plan = {
@@ -21,7 +23,7 @@ class SessionMoves(TestCase):
             ]},
             "constraints": {"daily_limits": {"2026-12-26": 0}},
             "tasks": [self.original, dict(self.original, id="other", topic="Regression", start=610),
-                      dict(self.original, id="ai", subject_id="ai", topic="Search", date="2026-12-25"),
+                      dict(self.original, id="ai", subject_id="ai", code="PECST522", topic="Search", date="2026-12-25"),
                       dict(self.original, id="done", completed=True, date="2026-12-23")],
             "unscheduled": [{"topic": "Keep this"}],
         }
@@ -130,3 +132,52 @@ class SessionMoves(TestCase):
                     prompt = f"{verb} {selector} to {target}"
                     with self.subTest(prompt=prompt):
                         self.check_move(prompt, day, start)
+
+    def model_query(self, prompt, **fields):
+        answer = Adjustment(**fields).model_dump()
+        before = deepcopy(self.plan)
+        with patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": "test", "GEMINI_API_KEY": "test"}), \
+                patch("planner.agent.model_adjustment", return_value=answer) as model:
+            intent = interpret(prompt, [], self.plan, self.today, 900)
+            model.assert_called_once()
+        result = propose_adjustment(self.plan, intent, self.today, 900)
+        self.assertEqual(before, self.plan)
+        return result
+
+    def test_structured_move_without_local_grammar(self):
+        proposal, message = self.model_query(
+            "Could we bump Decision Trees over to Friday evening?",
+            action="move_session", topic="Decision Trees", target_date="2026-12-25", target_period="evening")
+        self.assertIsNotNone(proposal, message)
+        expected = {t["id"]: t for t in self.plan["tasks"]}
+        expected["dt"] = dict(self.original, date="2026-12-25", start=1020)
+        self.assertEqual({t["id"]: t for t in proposal["tasks"]}, expected)
+        proposal, message = self.model_query(
+            "Please move that tricky decision tree session to 7 pm",
+            action="move_session", topic="decision tree", start=1140)
+        self.assertIn("19:30", message)
+        self.assertEqual(proposal["settings"], self.plan["settings"])
+
+    def test_invalid_model_fields_and_scope(self):
+        for fields in (dict(start=1440), dict(source_start=-1), dict(kind="Unavailable"), dict(start=True)):
+            with self.assertRaises(ValidationError):
+                Adjustment(action="move_session", **fields)
+        prompt = "Please move that tricky decision tree session to 7 pm"
+        for fields in (dict(action="day_off"), dict(action="preferred_start"), dict(action="delete_exam"),
+                       dict(action="move_session", topic="Regression", start=1140),
+                       dict(action="move_session", topic="decision tree", start=720),
+                       dict(action="move_session", topic="decision tree", start=1140, subject_id="missing"),
+                       dict(action="move_session", topic="decision tree", start=1140, source_start=540),
+                       dict(action="move_session", topic="decision tree", start=1140, target_date="2026-02-31")):
+            with self.subTest(fields=fields):
+                self.assertIsNone(self.model_query(prompt, **fields)[0])
+
+    def test_model_cannot_bypass_duplicate_or_capacity_checks(self):
+        self.plan["tasks"].append(dict(self.original, id="repeat", date="2026-12-27"))
+        draft, message = self.model_query("Bump Decision Trees to Friday", action="move_session",
+                                          topic="Decision Trees", target_date="2026-12-25")
+        self.assertIsNone(draft)
+        self.assertIn("Dec 27", message)
+        self.plan["tasks"].pop()
+        self.assertIsNone(self.model_query("Bump Decision Trees to Saturday", action="move_session",
+                                           topic="Decision Trees", target_date="2026-12-26")[0])

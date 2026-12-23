@@ -1,4 +1,5 @@
 """Interpret student requests and prepare Planner proposals."""
+import logging
 import os
 import re
 from collections import defaultdict
@@ -341,10 +342,10 @@ def session_move_intent(prompt, today, subject_id, subjects=()):
     remainder = OTHER_DAY.sub(" ", right)
     remainder = re.sub(r"\b(?:around|about|exactly|same|instead|day|later|now)\b", " ", remainder)
     if move_topic(remainder, subjects) or (other_day and target_day):
-        return ask("Which day and time should I use for the new slot?")
+        return {**ask("Which day and time should I use for the new slot?"), "try_move": True}
     topic = move_topic(left, subjects)
     if destination is None and not target_day and not other_day:
-        return ask("What time should I move it to? Include AM or PM.")
+        return {**ask("What time should I move it to? Include AM or PM."), "try_move": True}
     if not day and not topic and not subject_id and source is None and not original_period:
         return ask("Which single date is that session on?")
     kind = next((k for k in ("Revision", "Practice", "Study") if re.search(rf"\b{k.lower()}\b", left)), None)
@@ -459,8 +460,8 @@ def interpret_locally(message, plan, today, history=()):
         target -= timedelta(days=1)
     elif weekday is not None:
         target += timedelta(days=(weekday - today.weekday()) % 7)
-    if match := re.search(r"\b\d{4}-\d{2}-\d{2}\b", prompt):
-        target = date.fromisoformat(match[0])
+    if exact_date := single_move_date(prompt, today):
+        target = date.fromisoformat(exact_date)
     recurring = bool(re.search(r"\b(every|each|weekly)\b", prompt) or
                      (weekday is not None and WEEKDAYS[weekday] + "s" in prompt))
     amount = re.search(r"\b(\d+|one|two|three|four|half)\s*(hours?|hrs?|h\b|minutes?|mins?)", prompt)
@@ -527,36 +528,135 @@ def interpret_locally(message, plan, today, history=()):
     return {"action": "clarify"}
 
 
+def topic_words(text):
+    return {word.removesuffix("s") for word in re.findall(r"\w+", text.casefold())}
+
+
+def validated_move(intent, message, plan, today, local):
+    """Convert model selectors into a bounded request for the same one-session executor."""
+    unclear = {"action": "clarify", "question": "Which session should I move, and to what day or time?"}
+    prompt = message.casefold()
+    if re.search(r"\b(?:don't|never|do not|all|both|every|sessions|weekly)\b", prompt):
+        return unclear
+    if intent["dates"] or intent["weekday"] is not None or intent["include_manual"] or intent["minutes"] is not None:
+        return unclear
+    try:
+        for key in ("date", "target_date"):
+            value = intent[key]
+            if value is not None and date.fromisoformat(value).isoformat() != value:
+                return unclear
+    except ValueError:
+        return unclear
+    # A model must not pick one of several identical topics by inventing a
+    # source date/time, or silently substitute another explicit weekday.
+    supplied = {intent["date"], intent["target_date"]} - {None}
+    weekdays = {i for i, name in enumerate(WEEKDAYS) if re.search(rf"\b{name}\b", prompt)}
+    if weekdays - {date.fromisoformat(day).weekday() for day in supplied}:
+        return unclear
+    dated_prompt = prompt.replace("day after tomorrow", (today + timedelta(days=2)).isoformat())
+    try:
+        mentioned = set(calendar_dates(dated_prompt, today, allow_relative=True))
+    except ValueError:
+        return unclear
+    if mentioned and not mentioned <= supplied:
+        return unclear
+    if supplied and not MOVE_DATE.search(prompt):
+        return unclear
+    if intent["date"] and intent["target_date"] and len(mentioned) == 1 and len(supplied) > 1:
+        return unclear
+    clocks = [clock_minutes(token) for token in CLOCK_TIME.findall(prompt)]
+    if clocks and (None in clocks or sorted(clocks) != sorted(
+            t for t in (intent["source_start"], intent["start"]) if t is not None)):
+        return unclear
+    if intent["source_start"] is not None and not clocks:
+        return unclear
+    subject = intent["subject_id"]
+    named = named_subjects(plan, prompt)
+    if subject and not any(item["id"] == subject for item in plan["settings"]["subjects"]):
+        return unclear
+    if len(named) > 1 or (named and subject and named[0]["id"] != subject):
+        return unclear
+    if named:
+        subject = named[0]["id"]
+    topic = topic_words(intent["topic"] or "")
+    if topic and not topic <= topic_words(prompt):
+        return unclear
+    if not (topic or subject or intent["source_start"] is not None or intent["date"]):
+        return unclear
+    choice = intent["day_choice"]
+    if choice and intent["target_date"]:
+        return unclear
+    start = intent["start"]
+    if start is None and intent["target_period"]:
+        start = PERIOD[intent["target_period"]][0]
+    if start is None and not intent["target_date"] and choice not in {"next", "another"}:
+        return unclear
+    move = {"action": "move_session", "date": intent["date"], "subject_id": subject,
+            "topic": topic, "source_start": intent["source_start"], "kind": intent["kind"],
+            "period": intent["period"], "start": start, "target_date": intent["target_date"],
+            "target_period": intent["target_period"], "other_day": choice in {"next", "another"},
+            "next_day": choice == "next"}
+    if local["action"] == "move_session":
+        if local["target_date"] != move["target_date"] or local["date"] != move["date"]:
+            return unclear
+        for key in ("source_start", "start", "kind", "period", "target_period"):
+            if local[key] is not None and move[key] != local[key]:
+                return unclear
+        if local["topic"] and not topic:
+            return unclear
+        if local["other_day"] != move["other_day"] or local["next_day"] != move["next_day"]:
+            return unclear
+    return move
+
+
 def interpret(message, history, plan, today, minute):
-    local_intent = interpret_locally(message, plan, today, history)
+    prompt = message.lower().replace("\u2019", "'").strip()
+    try:
+        local = interpret_locally(message, plan, today, history)
+    except ValueError:
+        return clarify("Which date should I use? Please check that it's a valid calendar date.")
     model_name = os.getenv("NUDGE_GEMINI_MODEL")
-    if (local_intent["action"] in READ_ONLY_ACTIONS
-            or local_intent["action"] in {"delete_exam", "move_evening", "move_session", "preferred_start"}
-            or local_intent.get("question")
-            or local_intent.get("dates") or not model_name
-            or not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))):
-        return local_intent
+    if local["action"] in READ_ONLY_ACTIONS or (local.get("question") and not local.get("try_move")):
+        return local
+    if local["action"] == "move_session":
+        words = local["topic"]
+        if not words or any(words <= topic_words(task["topic"]) for task in plan["tasks"]):
+            return local
 
-    from typing import Literal
+    if local["action"] in {"delete_exam", "move_evening", "preferred_start"} or local.get("dates"):
+        return local
+    intent = local
+    if model_name and (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
+        try:
+            intent = model_adjustment(message, history, plan, today, minute, model_name)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Planner interpreter unavailable (%s)", type(exc).__name__)
+    action = intent["action"]
+    if action in READ_ONLY_ACTIONS or action == "clarify":
+        if action in {"agenda", "availability"} and intent.get("date"):
+            try:
+                date.fromisoformat(intent["date"])
+            except ValueError:
+                return clarify("Which date would you like me to check?")
+        return intent
+    if local["action"] == "move_session" or local.get("try_move"):
+        if action != "move_session" or intent is local:
+            return local
+    if action == "move_session":
+        return validated_move(intent, message, plan, today, local)
+    if action == "preferred_start":
+        return {"action": "clarify", "question": "Is this a one-time move or your usual study start time?"}
+    if action == "move_evening":
+        return evening_intent(prompt, today, intent["subject_id"])
+    return intent
 
+
+def model_adjustment(message, history, plan, today, minute, model_name):
+    """Read-only language interpretation. Placement and writes stay outside the agent."""
     from langchain.agents import create_agent
     from langchain.agents.structured_output import ToolStrategy
     from langchain_google_genai import ChatGoogleGenerativeAI
-    from pydantic import BaseModel
-
-    class Adjustment(BaseModel):
-        action: Literal["clarify", "agenda", "progress", "module_progress", "exam_status", "availability", "answer",
-                        "recover", "day_off", "move_evening", "move_session", "preferred_start", "revision", "prioritize",
-                        "limit", "delete_exam"]
-        date: str | None = None
-        dates: list[str] | None = None
-        weekday: int | None = None
-        minutes: int | None = None
-        start: int | None = None
-        subject_id: str | None = None
-        include_manual: bool = False
-        question: str | None = None
-        answer: str | None = None
+    from .language import Adjustment
 
     def exams() -> list[dict]:
         """Read the Planner's subject IDs and exam dates."""
@@ -595,8 +695,20 @@ Use delete_exam only when the exam itself is the target of the request.
 Set include_manual only if they also explicitly ask to remove the associated study sessions.
 Never use an earlier, unrelated request to interpret a short confirmation.
 Use ISO dates and minutes since midnight. For repeating days off set weekday (Monday 0 through Sunday 6).
-Use preferred_start only for a lasting preference, limit for a dated capacity limit and day_off for a date or weekday.
-Use move_session when the student wants one session moved from an existing time to a new time.
+Return only fields for one action. If multiple edits are requested ask which to handle first.
+preferred_start: start only, for a lasting preference. limit: date and minutes only.
+day_off: exactly one of date, dates or weekday. Never repeat a one-day request.
+revision: total minutes and subject_id for an exam, no date. prioritize: subject_id and optional study deadline date.
+recover: omit date for all missed days, include subject_id only if requested.
+delete_exam: subject_id and include_manual only. move_evening: date and optional subject_id only.
+Never infer an exam deletion, persistent preference or recurring change from unrelated history.
+Use move_session for moving ONE existing session. Read schedule first. Extract only details the student gave.
+Source selectors: date, source_start, topic (copy the student's topic words), subject_id, kind, period.
+Destination: target_date, start, target_period. Use day_choice next for the following day or another for any later day.
+Leave target_date empty for same-day time changes. Never invent a source time or date to resolve duplicate topics.
+For "push Decision Trees back to Friday evening", set topic Decision Trees, target_date Friday's ISO date
+and target_period evening. Leave source_start, date and start empty. Python chooses the slot.
+Do not change a preference, remove an exam, or move multiple sessions for a single-session request.
 Use day_off with dates containing every unavailable day when the student gives specific dates.
 Include past dates they say they missed and dates they can't study on going forward.
 Keep exam dates out of dates when they're given as deadlines. Recover is only for work already missed without a day to keep free.
@@ -607,14 +719,7 @@ Use a subject ID from the exams tool for revision or prioritization.""",
     )
     result = agent.invoke({"messages": [*history, {"role": "user", "content": message}]},
                           config={"recursion_limit": 12})
-    intent = result["structured_response"].model_dump()
-    if intent["action"] == "move_session":
-        return session_move_intent(message.lower(), today, intent["subject_id"], subjects=named_subjects(plan, message.lower()))
-    if intent["action"] == "preferred_start" and local_intent["action"] != "preferred_start":
-        return {"action": "clarify", "question": "Is this a one-time move or your usual study start time?"}
-    if intent["action"] == "move_evening":
-        return evening_intent(message.lower(), today, intent["subject_id"])
-    return intent
+    return result["structured_response"].model_dump()
 
 
 def _move_sessions(tasks, moving, settings, constraints, today, minute):
@@ -715,8 +820,7 @@ def move_one_session(plan, intent, today, minute):
             when += f" on {label(date.fromisoformat(intent['date']))}"
         return None, f"I couldn't find an upcoming study session{when}. Which date and time should I check?"
     if intent["topic"]:
-        filtered = [t for t in candidates if intent["topic"] <= {
-            word.removesuffix("s") for word in re.findall(r"\w+", t["topic"].casefold())}]
+        filtered = [t for t in candidates if intent["topic"] <= topic_words(t["topic"])]
         if not filtered:
             return None, f"I couldn't match that topic. I found {candidates[0]['topic']}. Which session did you want to move?"
         candidates = filtered
