@@ -181,6 +181,20 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual([task for task in accepted["tasks"] if task["subject_id"] != subject_id],
                          [task for task in plan["tasks"] if task["subject_id"] != subject_id])
 
+    def test_authenticated_quiz_topics_are_stable_and_preserve_syllabus_text(self):
+        from planner.syllabus import course_modules
+        path = "/syllabus/PCCST503?include=topics"
+        self.assertEqual(self.client.get("/api/planner" + path).status_code, 401)
+        modules = self.call("GET", path).json["modules"]
+        self.assertEqual(modules, self.call("GET", path.lower(), user="bob").json["modules"])
+        self.assertEqual(len(modules), 4)
+        ids = []
+        for group, source in zip(modules, course_modules("PCCST503")):
+            self.assertEqual([t["name"] for t in group["topics"]], source["topics"])
+            ids.extend(t["id"] for t in group["topics"])
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertNotIn("topics", self.call("GET", "/syllabus/PCCST503").json["modules"][0])
+
     def test_selected_syllabus_modules_generate_only_their_study_sessions(self):
         today = datetime.now(timezone.utc).date()
         exam = (today + timedelta(days=30)).isoformat()

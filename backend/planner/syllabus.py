@@ -2,6 +2,7 @@
 import json
 from functools import lru_cache
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 
 @lru_cache(maxsize=1)
@@ -14,12 +15,24 @@ def course_modules(code):
     return course["modules"] if course else []
 
 
-def syllabus_summary(code):
+def syllabus_summary(code, *, include_topics=False):
+    code = code.strip().upper()
     course = _index()["courses"].get(code.strip().upper())
     if not course:
         return {"modules": []}
-    return {"title": course["title"], "modules": [{"number": number, "pages": entry["pages"]}
-                                                 for number, entry in enumerate(course["modules"], 1)]}
+    modules = []
+    for number, entry in enumerate(course["modules"], 1):
+        module = {"number": number, "pages": entry["pages"]}
+        if include_topics:
+            # Stable across reordering within a module. Reuse this mapping when
+            # validating Quiz Agent requests and recording Progress observations.
+            prefix = f"nudge:ktu:2024:cse:{code}:m{number}:"
+            module["topics"] = [
+                {"id": str(uuid5(NAMESPACE_URL, prefix + name)), "name": name}
+                for name in dict.fromkeys(entry["topics"])
+            ]
+        modules.append(module)
+    return {"title": course["title"], "modules": modules}
 
 
 def syllabus_topics(code, count):

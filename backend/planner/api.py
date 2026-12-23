@@ -188,7 +188,7 @@ def study_plan(task_id=None, semester=None, course_code=None, subject_id=None):
         return _error("Sign in to use your study planner.", 401)
     try:
         if course_code is not None:
-            return jsonify(syllabus_summary(course_code))
+            return jsonify(syllabus_summary(course_code, include_topics=request.args.get("include") == "topics"))
         if semester is not None:
             return _profile_electives(user_id, semester)
         if request.method == "GET":
