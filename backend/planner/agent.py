@@ -500,14 +500,16 @@ def interpret_locally(message, plan, today, history=()):
                  r"show (?:me )?(?:my )?(?:study )?(?:schedule|plan|sessions))\b", prompt):
         return {"action": "agenda", "date": target.isoformat()}
 
-    if not subject_id:
+    if not subject_id and ("next exam" in prompt or len(plan["settings"]["subjects"]) == 1):
         subject = min((item for item in get_exam_schedule(plan) if item["exam_date"] > today.isoformat()),
                       key=lambda item: item["exam_date"], default=None)
         subject_id = subject["id"] if subject else None
     if "missed" in prompt or "fell behind" in prompt:
-        return {"action": "recover", "date": target.isoformat() if target < today else None}
+        return {"action": "recover", "subject_id": matches[0]["id"] if len(matches) == 1 else None,
+                "date": target.isoformat() if target < today or "today" in prompt else None}
     if re.search(r"\b(free|off|unavailable)\b", prompt):
-        return {"action": "day_off", "date": target.isoformat(), "weekday": weekday if recurring else None}
+        return {"action": "day_off", "date": None if recurring else target.isoformat(),
+                "weekday": weekday if recurring else None}
     if START_PREFERENCE.search(prompt) and not SCHEDULE_EDIT.search(prompt) and not calendar_dates(prompt, today, allow_relative=True) and (
         clock := re.search(r"\b(?:after|from|at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", prompt)
     ):
@@ -609,6 +611,133 @@ def validated_move(intent, message, plan, today, local):
     return move
 
 
+# Fields that the respective Python executors actually honor. Reject extra
+# constraints instead of silently dropping them and widening a calendar edit.
+EDIT_FIELDS = {
+    "day_off": {"date", "dates", "weekday"},
+    "limit": {"date", "minutes"},
+    "recover": {"date", "subject_id"},
+    "revision": {"subject_id", "minutes"},
+    "prioritize": {"subject_id", "date"},
+    "preferred_start": {"start"},
+    "delete_exam": {"subject_id", "include_manual"},
+    "move_evening": {"subject_id", "date"},
+}
+
+
+def clarify(question):
+    return {"action": "clarify", "question": question}
+
+
+def checked_adjustment(intent, local, prompt, plan, today, history):
+    """Validate both model output and offline edits against the student's request."""
+    action = intent["action"]
+    fields = EDIT_FIELDS[action]
+    unclear = clarify("Which change should I make? Please give me one change at a time.")
+    date_question = clarify("Which exact date or dates should I use?")
+    subject_question = clarify("Which subject from your Planner do you mean?")
+    if re.search(r"\b(?:don't|do not|never|what if|how do i|without)\b", prompt):
+        return clarify("I'll leave your calendar as it is. What would you like to check?")
+    if local["action"] in EDIT_FIELDS and local["action"] != action:
+        return unclear
+    args = {k: v for k, v in intent.items() if v is not None and k not in {"action", "answer", "question"}
+            and not (k == "include_manual" and v is False)}
+    if args.keys() - fields:
+        return unclear
+    matches = named_subjects(plan, prompt)
+    subject = args.get("subject_id")
+    known = {item["id"]: item for item in plan["settings"]["subjects"]}
+    if subject is not None and subject not in known:
+        return subject_question
+    if "subject_id" in fields:
+        if len(matches) > 1:
+            return subject_question
+        expected = matches[0]["id"] if matches else local.get("subject_id")
+        if expected:
+            if subject and subject != expected:
+                return subject_question
+            subject = args["subject_id"] = expected
+        if action in {"delete_exam", "revision", "prioritize"} and (
+                not subject or not known[subject]["exam_date"]):
+            return subject_question
+    if action in {"limit", "day_off", "preferred_start"} and matches and re.search(
+            r"\b(?:only|just)\b.{0,20}\b(?:sessions?|study|topics?)\b", prompt):
+        return clarify("This changes availability for every subject. Do you want to move a specific session instead?")
+    if action == "delete_exam":
+        # The model may identify the action, but manual work needs explicit consent.
+        if not matches or not re.search(r"\bexams?\b", prompt):
+            return clarify("Which exam do you want to delete? Please name it explicitly.")
+        if local["action"] == action:
+            return local
+        if not re.search(r"\bexams?\b.*\b(?:remove|delete|drop)\s+it\b", prompt):
+            return clarify("Do you want to remove the exam itself or change the study sessions?")
+        if re.search(r"\b(?:sessions?|blocks?)\b", prompt):
+            return clarify("Should I delete the exam itself, or just its study sessions?")
+        args["include_manual"] = False
+    if action == "preferred_start":
+        if not START_PREFERENCE.search(prompt) or MOVE_DATE.search(prompt) or SCHEDULE_EDIT.search(prompt):
+            return clarify("Is this a one-time move or your usual study start time?")
+        if args.get("start") is None:
+            return clarify("What usual start time would you like before 9:15 PM?")
+        if local.get("start") is not None and local["start"] != args["start"]:
+            return unclear
+    if action in {"limit", "revision"}:
+        minutes = args.get("minutes")
+        if minutes is None or not (15 if action == "revision" else 0) <= minutes <= 720:
+            return clarify("How many study minutes should I set?")
+        if local.get("minutes") is not None and minutes != local["minutes"]:
+            return clarify("How many minutes did you mean?")
+    if action == "recover" and not re.search(r"\b(?:missed|catch up|behind|overdue|recover|skipped|make up|lost|backlog)\b", prompt):
+        return clarify("Do you want me to reschedule missed sessions?")
+    if action == "revision" and MOVE_DATE.search(prompt):
+        return clarify("I can set a revision goal for the exam. How many minutes in total would you like?")
+    if "date" in fields:
+        day, days, weekday = args.get("date"), args.get("dates"), args.get("weekday")
+        if sum(value is not None for value in (day, days, weekday)) > 1:
+            return date_question
+        if local.get("weekday") is not None and weekday != local["weekday"]:
+            return date_question
+        if weekday is not None:
+            if not 0 <= weekday <= 6 or not re.search(rf"\b{WEEKDAYS[weekday]}s?\b", prompt):
+                return date_question
+            if not re.search(rf"\b(?:every|each|weekly|{WEEKDAYS[weekday]}s)\b", prompt):
+                return clarify("Do you mean one date or every week?")
+        else:
+            supplied = set(days or ([day] if day else []))
+            if not supplied and action in {"day_off", "limit", "move_evening"}:
+                return date_question
+            try:
+                if any(date.fromisoformat(d).isoformat() != d or
+                       abs((date.fromisoformat(d) - today).days) > 365 for d in supplied):
+                    return date_question
+                source = re.split(r"\b(?:before|until|by)\b", prompt, maxsplit=1)[0] if action == "day_off" else prompt
+                mentioned = set(calendar_dates(source, today, history, allow_relative=True))
+            except ValueError:
+                return date_question
+            if not mentioned and (ordinal := single_move_date(source, today)):
+                mentioned.add(ordinal)
+            if mentioned and mentioned != supplied:
+                return date_question
+            if action == "day_off" and not mentioned:
+                return date_question
+            if action == "day_off" and local.get("dates") and set(local["dates"]) != supplied:
+                return date_question
+            if action == "day_off" and day and day < today.isoformat():
+                args = {"dates": [day]}
+            if action == "move_evening" and local["action"] != action and (not re.search(r"\bmornings?\b", prompt)
+                    or not re.search(r"\bevenings?\b", prompt) or re.search(r"\b(?:one|single|session|topic)\b", prompt)):
+                return unclear
+            if action == "recover" and day and day > today.isoformat():
+                return date_question
+            if action == "prioritize" and day and day <= today.isoformat():
+                return date_question
+            if action in {"limit", "move_evening"} and day < today.isoformat():
+                return date_question
+            if days:
+                args["dates"] = sorted(supplied)
+    return {"action": action, **args}
+
+
 def interpret(message, history, plan, today, minute):
     prompt = message.lower().replace("\u2019", "'").strip()
     try:
@@ -623,8 +752,6 @@ def interpret(message, history, plan, today, minute):
         if not words or any(words <= topic_words(task["topic"]) for task in plan["tasks"]):
             return local
 
-    if local["action"] in {"delete_exam", "move_evening", "preferred_start"} or local.get("dates"):
-        return local
     intent = local
     if model_name and (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")):
         try:
@@ -643,12 +770,10 @@ def interpret(message, history, plan, today, minute):
         if action != "move_session" or intent is local:
             return local
     if action == "move_session":
+        if local["action"] in EDIT_FIELDS:
+            return clarify("Did you mean to move just one session?")
         return validated_move(intent, message, plan, today, local)
-    if action == "preferred_start":
-        return {"action": "clarify", "question": "Is this a one-time move or your usual study start time?"}
-    if action == "move_evening":
-        return evening_intent(prompt, today, intent["subject_id"])
-    return intent
+    return checked_adjustment(intent, local, prompt, plan, today, history)
 
 
 def model_adjustment(message, history, plan, today, minute, model_name):
@@ -984,7 +1109,9 @@ def propose_adjustment(plan, intent, today, minute):
             constraints.setdefault("revision_targets", {})[intent["subject_id"]] = intent["minutes"]
         scheduled, unscheduled = build_schedule(settings, tasks, today, constraints, minute, intent)
         reconcile_proposal_ids(scheduled, tasks)
-        message = "Scheduled revision before the exam." if action == "revision" else "Gave the selected subject first access to study time."
+        subject_name = next(item["name"] for item in settings["subjects"] if item["id"] == subject_id)
+        message = (f"This plan targets {intent['minutes']} minutes of {subject_name} revision before the exam."
+                   if action == "revision" else f"This plan gives {subject_name} first choice of study time.")
         if action == "prioritize" and intent.get("date"):
             count = sum(task["subject_id"] == intent["subject_id"] and not task["completed"] and
                         task["kind"] == "Study" and task["date"] >= intent["date"] for task in scheduled)
@@ -998,13 +1125,14 @@ def propose_adjustment(plan, intent, today, minute):
             settings["preferred_start"] = start
             scope = "Study preference"
             moving = [task for task in future if task["start"] < start]
-            message = f"Set your preferred start to {start // 60:02d}:{start % 60:02d}."
+            message = f"This would set your usual study start to {start // 60:02d}:{start % 60:02d}."
         elif action == "recover":
             moving = [task for task in pending if
                       (task["date"] < today.isoformat() or (task["date"] == today.isoformat() and
                        task["start"] + task["minutes"] <= minute)) and
+                      (not subject_id or task["subject_id"] == subject_id) and
                       (not intent.get("date") or task["date"] == day.isoformat())]
-            message = "Found new time for missed study where possible."
+            message = "I looked for time to catch up before your exams."
         else:
             weekday = intent.get("weekday") if action == "day_off" and not specified_days else None
             limit = 0 if action == "day_off" else intent.get("minutes")
@@ -1062,9 +1190,10 @@ def propose_adjustment(plan, intent, today, minute):
         validate_placement(task, (other for other in scheduled if other is not task), settings, constraints)
     edits = sum(before.get(key) != changed.get(key) for key in before.keys() | changed.keys())
     if edits:
-        message += f" {edits} calendar changes."
+        message += f" {edits} calendar change{'s' if edits != 1 else ''}."
     if unscheduled:
-        message += f" {len(unscheduled)} items still need study time."
+        message += (" One item still needs study time." if len(unscheduled) == 1
+                    else f" {len(unscheduled)} items still need study time.")
     if not edits and settings == plan["settings"] and constraints == plan.get("constraints", {}) and unscheduled == plan["unscheduled"]:
         if specified_days:
             return None, f"There are no unfinished sessions left to move from {labels}."

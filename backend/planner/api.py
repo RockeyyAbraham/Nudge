@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
 
-from .agent import READ_ONLY_ACTIONS, interpret, interpret_locally, propose_adjustment
+from .agent import READ_ONLY_ACTIONS, interpret, propose_adjustment
 from .scheduler import (DEFAULT_SETTINGS, build_schedule, calendar_task, remove_exam, timed_tasks,
                      validate_placement, validate_settings)
 from routes.auth import _get_user_from_bearer, _require_supabase, _value
@@ -219,11 +219,7 @@ def study_plan(task_id=None, semester=None, course_code=None, subject_id=None):
             if plan["version"] != data["version"]:
                 raise PlanConflict
             plan["tasks"] = timed_tasks(plan["tasks"])
-            try:
-                intent = interpret(message, history, plan, today, minute)
-            except Exception as exc:
-                current_app.logger.warning("Planner model unavailable (%s), using local interpretation.", type(exc).__name__)
-                intent = interpret_locally(message, plan, today, history)
+            intent = interpret(message, history, plan, today, minute)
             proposal, reply = propose_adjustment(plan, intent, today, minute)
             with closing(_connect()) as connection, connection:
                 connection.execute("BEGIN IMMEDIATE")

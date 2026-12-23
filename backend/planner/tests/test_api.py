@@ -32,6 +32,28 @@ class PlannerApiTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {user}"}, json=data,
         )
 
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": "test", "GEMINI_API_KEY": "test"})
+    @patch("planner.api._today", return_value=date(2026, 12, 23))
+    def test_structured_limit_requires_acceptance_and_survives_reload(self, _today):
+        from planner.language import Adjustment
+        plan = self.call("PUT", version=0, settings={
+            "daily_minutes": 120, "revision_percent": 0,
+            "subjects": [{"name": "Machine Learning", "code": "ML", "exam_date": "2026-12-28",
+                          "topics": ["Trees", "Regression", "Classification", "Clustering"]}],
+        }).json
+        data = {"version": plan["version"], "message": "Give Thursday a lighter load, 45 minutes tops"}
+        with patch("planner.agent.model_adjustment", return_value=Adjustment(
+                action="limit", date="2026-12-24", minutes=45).model_dump()) as model:
+            draft = self.call("POST", "/proposal", **data).json["proposal"]
+            model.assert_called_once()
+        self.assertEqual(self.call("GET").json, plan)
+        self.assertEqual(draft["constraints"]["daily_limits"], {"2026-12-24": 45})
+        self.assertLessEqual(sum(t["minutes"] for t in draft["tasks"] if t["date"] == "2026-12-24"), 45)
+        self.assert_automatic_study_windows(draft["tasks"])
+        saved = self.call("POST", "/proposal/accept", version=plan["version"], token=draft["token"]).json
+        self.assertEqual(saved["tasks"], draft["tasks"])
+        self.assertEqual(self.call("GET").json, saved)
+
     def test_confirmed_electives_are_scoped_to_student_and_semester(self):
         path = "/electives/5"
         self.assertEqual(self.client.get("/api/planner/electives/5").status_code, 401)
