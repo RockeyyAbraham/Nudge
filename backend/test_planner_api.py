@@ -355,6 +355,108 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/proposal/accept", token=draft["token"], **request_data).status_code, 200)
 
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_agent_moves_only_the_named_time_and_keeps_dinner_protected(self):
+        today = date(2026, 12, 23)
+        with patch("routes.planner._today", return_value=today):
+            plan = self.call("PUT", version=0, minute=1350, settings={
+                "daily_minutes": 180, "revision_percent": 0,
+                "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
+                              "topics": [f"Topic {number}" for number in range(1, 7)]}],
+            }).json
+            data = {"version": plan["version"], "minute": 1350}
+            before = {task["id"]: task for task in plan["tasks"]}
+            source = next(task for task in before.values() if task["date"] == "2026-12-24" and task["start"] == 540)
+            missing = self.call("POST", "/proposal", message="Move the 8 AM session to 7 PM on Thursday", **data).json
+            self.assertIsNone(missing["proposal"])
+            self.assertIn("08:00", missing["message"])
+            no_date = self.call("POST", "/proposal", message="Move the 9 AM session to 7 PM", **data).json
+            self.assertIsNone(no_date["proposal"])
+            self.assertIn("Which single date", no_date["message"])
+
+            for prompt in ("Move my 9 AM session on Thursday to 8 PM", "Move ML from 09:00 to 20:00 on Dec 24"):
+                with self.subTest(prompt=prompt):
+                    proposal = self.call("POST", "/proposal", message=prompt, **data).json["proposal"]
+                    self.assertEqual(next(task["start"] for task in proposal["tasks"] if task["id"] == source["id"]), 1200)
+
+            prompt = "man move one topic just theone at 9 am to 7 pm on 24th thursday"
+            with patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": "test", "GEMINI_API_KEY": "test"}):
+                reply = self.call("POST", "/proposal", message=prompt, **data).json
+            proposal = reply["proposal"]
+            self.assertIn("19:00 falls in your protected dinner break", reply["message"])
+            self.assertEqual(proposal["focus_date"], "2026-12-24")
+            self.assertEqual(proposal["settings"], plan["settings"])
+            self.assertEqual(proposal["unscheduled"], plan["unscheduled"])
+            self.assertEqual({task["id"]: task for task in proposal["tasks"]}, before | {
+                source["id"]: {**source, "start": 1170},
+            })
+            self.assertEqual(self.call("GET").json, plan)
+            applied = self.call("POST", "/proposal/accept", token=proposal["token"], **data).json
+            self.assertEqual(applied["tasks"], proposal["tasks"])
+
+            blocked = self.call("POST", "/tasks", version=applied["version"], task={
+                "kind": "Unavailable", "topic": "Busy", "date": "2026-12-25", "start": 1170, "minutes": 120,
+            }).json
+            reply = self.call("POST", "/proposal", version=blocked["version"], minute=1350,
+                              message="Move Friday's 9 AM session to 7 PM").json
+            self.assertIsNone(reply["proposal"])
+            self.assertIn("still at 09:00", reply["message"])
+            self.assertEqual(self.call("GET").json, blocked)
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_agent_moves_morning_sessions_only_within_the_requested_date(self):
+        today = date(2026, 12, 24)
+        with patch("routes.planner._today", return_value=today):
+            plan = self.call("PUT", version=0, settings={
+                "daily_minutes": 180, "revision_percent": 0,
+                "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
+                              "topics": [f"Topic {number}" for number in range(1, 10)]}],
+            }).json
+            friday = "2026-12-25"
+            plan = self.call("POST", "/tasks", version=plan["version"], task={
+                "kind": "Unavailable", "topic": "Family plans", "date": friday, "start": 1080, "minutes": 210,
+            }).json
+            data = {"version": plan["version"]}
+            original = "move my Friday December 25 morning sessions to the evening"
+            correction = "man i asked u to edit just 25th friday december u are moving evry dates sessions"
+            history = [{"role": "user", "content": original}, {"role": "assistant", "content": "Proposal discarded."}]
+            for message in (original, "Move the morning sessions on 2026-12-25 to evening",
+                            "Move Friday morning sessions to the evening", correction):
+                with self.subTest(message=message):
+                    reply = self.call("POST", "/proposal", message=message, history=history, **data).json
+                    proposal = reply["proposal"]
+                    self.assertEqual(proposal["scope"], "Fri, Dec 25 only")
+                    before = {task["id"]: task for task in plan["tasks"]}
+                    after = {task["id"]: task for task in proposal["tasks"]}
+                    self.assertEqual(after.keys(), before.keys())
+                    changed = [task for task in after.values() if task != before[task["id"]]]
+                    self.assertEqual(len(changed), 1)
+                    self.assertEqual(changed[0]["date"], friday)
+                    self.assertEqual(changed[0]["start"], 1020)
+                    self.assertEqual(changed[0]["minutes"], 60)
+                    self.assertIn("2 stay in the morning", reply["message"])
+                    self.assertEqual(proposal["unscheduled"], plan["unscheduled"])
+                    self.assertEqual(self.call("GET").json, plan)
+
+            for message in ("Move my morning study to the evening", "Move morning sessions on Dec 25 and 26 to evening",
+                            "Move Thursday Dec 25 morning sessions to evening"):
+                with self.subTest(message=message):
+                    rejected = self.call("POST", "/proposal", message=message, **data).json
+                    self.assertIsNone(rejected["proposal"])
+                    self.assertIn("Which single date", rejected["message"])
+            declined = self.call("POST", "/proposal", message="Don't move my morning sessions to evening", **data).json
+            self.assertTrue(declined["preserve_proposal"])
+            applied = self.call("POST", "/proposal/accept", token=proposal["token"], **data).json
+            self.assertEqual(applied["tasks"], proposal["tasks"])
+            full = self.call("POST", "/tasks", version=applied["version"], task={
+                "kind": "Unavailable", "topic": "Appointment", "date": "2026-12-26", "start": 1020, "minutes": 270,
+            }).json
+            reply = self.call("POST", "/proposal", message="Move Saturday morning sessions to the evening",
+                              version=full["version"]).json
+            self.assertIsNone(reply["proposal"])
+            self.assertIn("still in place", reply["message"])
+            self.assertEqual(self.call("GET").json, full)
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_agent_moves_all_requested_dates_before_the_exam_after_acceptance(self):
         start = date(2026, 12, 19)
         today = start + timedelta(days=1)
