@@ -355,13 +355,38 @@ class PlannerApiTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/proposal/accept", token=draft["token"], **request_data).status_code, 200)
 
     @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
+    def test_topic_move_across_dates_persists_only_after_acceptance(self):
+        with patch("routes.planner._today", return_value=date(2026, 12, 23)):
+            plan = self.call("PUT", version=0, minute=1350, settings={
+                "daily_minutes": 120, "revision_percent": 0,
+                "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
+                              "topics": ["Decision Trees", "Regression", "Classification", "Clustering"]}],
+            }).json
+            data = {"version": plan["version"], "minute": 1350}
+            blocked = self.call("POST", "/proposal", message="move decision tree to Friday", **data).json
+            self.assertIsNone(blocked["proposal"])
+            self.assertIn("0 study minutes left", blocked["message"])
+            with patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": "test", "GEMINI_API_KEY": "test"}):
+                reply = self.call("POST", "/proposal", message="move decision tree to another day at 7pm", **data).json
+            proposal = reply["proposal"]
+            self.assertEqual(self.call("GET").json, plan)
+            self.assertEqual(proposal["focus_date"], "2026-12-26")
+            expected = {t["id"]: t.copy() for t in plan["tasks"]}
+            next(t for t in expected.values() if t["topic"] == "Decision Trees").update(date="2026-12-26", start=1170)
+            self.assertEqual({t["id"]: t for t in proposal["tasks"]}, expected)
+            saved = self.call("POST", "/proposal/accept", token=proposal["token"], **data).json
+            self.assertEqual(self.call("GET").json, saved)
+            self.assertEqual(saved["tasks"], proposal["tasks"])
+            self.assertEqual(saved["settings"], plan["settings"])
+
+    @patch.dict("os.environ", {"NUDGE_GEMINI_MODEL": ""})
     def test_agent_moves_only_the_named_time_and_keeps_dinner_protected(self):
         today = date(2026, 12, 23)
         with patch("routes.planner._today", return_value=today):
             plan = self.call("PUT", version=0, minute=1350, settings={
                 "daily_minutes": 180, "revision_percent": 0,
                 "subjects": [{"name": "Machine Learning", "code": "PCCST503", "exam_date": "2026-12-28",
-                              "topics": [f"Topic {number}" for number in range(1, 7)]}],
+                              "topics": ["M2 · Decision Trees – classification", *[f"Topic {number}" for number in range(2, 7)]]}],
             }).json
             data = {"version": plan["version"], "minute": 1350}
             before = {task["id"]: task for task in plan["tasks"]}
@@ -383,6 +408,36 @@ class PlannerApiTests(unittest.TestCase):
                 reply = self.call("POST", "/proposal", message=prompt, **data).json
             proposal = reply["proposal"]
             self.assertIn("19:00 falls in your protected dinner break", reply["message"])
+            detailed = "man on 24th december move the 9 am study session for the topic decision tree to 7 pm"
+            described = self.call("POST", "/proposal", message=detailed, **data).json
+            self.assertEqual(described["proposal"]["tasks"], proposal["tasks"])
+            wrong = self.call("POST", "/proposal", message=detailed.replace("decision tree", "clustering"), **data).json
+            self.assertIsNone(wrong["proposal"])
+            self.assertIn("Decision Trees", wrong["message"])
+
+            prior_question = "What time does the session start now, and what time should it move to? Include AM or PM."
+            history = [{"role": "user", "content": detailed}, {"role": "assistant", "content": prior_question}]
+            follow_up = self.call("POST", "/proposal", message="7pm", history=history, **data).json
+            self.assertEqual(follow_up["proposal"]["tasks"], proposal["tasks"])
+            confirm = self.call("POST", "/proposal", message="move the session", history=[
+                *history, {"role": "user", "content": "7pm"}, {"role": "assistant", "content": follow_up["message"]},
+            ], **data).json
+            self.assertTrue(confirm["preserve_proposal"])
+            self.assertIn("Apply changes", confirm["message"])
+            retry = self.call("POST", "/proposal", message="move the session", history=[
+                *history, {"role": "user", "content": "7pm"},
+                {"role": "assistant", "content": "Ask me about your study plan, progress, or exams."},
+            ], **data).json
+            self.assertEqual(retry["proposal"]["tasks"], proposal["tasks"])
+
+            partial = "Move the 9 AM session on Dec 24"
+            clarification = self.call("POST", "/proposal", message=partial, **data).json
+            self.assertEqual(clarification["message"], "What time should I move it to? Include AM or PM.")
+            recovered = self.call("POST", "/proposal", message="7pm", history=[
+                {"role": "user", "content": partial}, {"role": "assistant", "content": clarification["message"]},
+            ], **data).json
+            self.assertEqual(recovered["proposal"]["tasks"], proposal["tasks"])
+            proposal = recovered["proposal"]
             self.assertEqual(proposal["focus_date"], "2026-12-24")
             self.assertEqual(proposal["settings"], plan["settings"])
             self.assertEqual(proposal["unscheduled"], plan["unscheduled"])

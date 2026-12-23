@@ -26,12 +26,12 @@ NAMED_DATES = re.compile(
 )
 MORNING_TO_EVENING = re.compile(r"(?=[\s\S]*\bmornings?\b)[\s\S]*\b(?:to|in|into|for)\s+(?:the\s+)?evenings?\b")
 SCHEDULE_EDIT = re.compile(r"\b(?:edit|move|change|adjust|shift|reschedule|switch)\b")
-CLOCK_TIME = r"\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?"
-TIME_MOVE = re.compile(
-    rf"\b(?:at\s+|from\s+)?(?P<source>{CLOCK_TIME})\s*(?:(?:sessions?|topics?|one)\s+)?"
-    rf"(?:on\s+[^.!?]{{1,60}}?\s+)?"
-    rf"(?:to\s+|->\s*|→\s*)(?P<destination>{CLOCK_TIME})(?![\w:])"
-)
+CLOCK_TIME = re.compile(r"(?<![\w:])(?:\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?|\d{1,2}:\d{2})(?![\w:])")
+MOVE_DESTINATION = re.compile(r"\b(?:to|into|for(?!\s+(?:the\s+)?topic)|until)\b|->|\u2192")
+MOVE_DATE = re.compile(rf"\b(?:today|tomorrow|yesterday|{WEEKDAY_PATTERN}|{MONTH_PATTERN}|\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}(?:st|nd|rd|th))\b")
+OTHER_DAY = re.compile(r"\b(?:another|(?:a\s+)?different|some other|(?:the\s+)?next)\s+day\b")
+PERIOD = {"morning": (540, 750), "afternoon": (810, 1020), "evening": (1020, 1290), "night": (1170, 1290)}
+MOVE_FOLLOW_UP = re.compile(r"(?:please\s+)?(?:move|shift|reschedule)\s+(?:it|(?:that|the|this)\s+(?:session|one|topic))(?:\s+please)?[.!]?")
 START_PREFERENCE = re.compile(r"\b(?:prefer|usual|usually|default|going forward|from now on|every day|daily)\b")
 UNAVAILABLE = re.compile(
     r"\b(?:can(?:not|'t) (?:do|study|make)|won't be able to study|unavailable|"
@@ -76,7 +76,7 @@ def named_subjects(plan, prompt):
             aliases.add(initials)
         if subject["code"] == "PCCST402":
             aliases.add("dbms")
-        if any(re.search(rf"\b{re.escape(alias)}\b", prompt) for alias in aliases):
+        if any(alias and re.search(rf"\b{re.escape(alias)}\b", prompt) for alias in aliases):
             matches.append(subject)
     return matches
 
@@ -275,30 +275,157 @@ def clock_minutes(value):
     return hour * 60 + minute if hour < 24 and minute < 60 else None
 
 
-def session_move_intent(prompt, today, subject_id):
-    times = TIME_MOVE.search(prompt)
-    source = clock_minutes(times["source"]) if times else None
-    destination = clock_minutes(times["destination"]) if times else None
-    if source is None or destination is None:
-        return {"action": "clarify", "question": "What time does the session start now, and what time should it move to? Include AM or PM."}
-    day = single_move_date(prompt, today)
-    if day is None:
-        return {"action": "clarify", "question": "Which single date is that session on?"}
-    return {"action": "move_session", "date": day, "subject_id": subject_id,
-            "source_start": source, "start": destination}
+def move_topic(text, subjects):
+    """Keep meaningful words from the session description, including unknown topics."""
+    text = CLOCK_TIME.sub(" ", text)
+    text = NAMED_DATES.sub(" ", text)
+    text = MOVE_DATE.sub(" ", text)
+    text = SCHEDULE_EDIT.sub(" ", text)
+    for subject in subjects:
+        name = subject["name"].lower()
+        initials = "".join(w[0] for w in name.split() if w not in {"and", "of", "for", "the"})
+        for alias in (name, subject["code"].lower(), initials, "dbms" if subject["code"] == "PCCST402" else ""):
+            if alias:
+                text = re.sub(rf"\b{re.escape(alias)}\b", " ", text)
+    noise = set("man bro hey can could would you u please pls i want need just one single theone a an my the this "
+                "that it on of for at in from by only current currently scheduled starting starts start study studying "
+                "session topic block class lesson revision practice time slot me s".split())
+    return {word.removesuffix("s") for word in re.findall(r"\w+", text)
+            if word not in noise and word not in PERIOD}
+
+
+def session_move_intent(prompt, today, subject_id, subjects=()):
+    def ask(question):
+        return {"action": "clarify", "question": question}
+
+    # Split on a destination cue followed by a time, day or part of day.
+    # For example, "for the topic Decision Trees" belongs to the source.
+    prompt = re.sub(r"\b(mon|tue|wed|thu|fri|sat|sun)\b", lambda m: next(
+        day for day in WEEKDAYS if day.startswith(m[0])), prompt)
+    prompt = prompt.replace("day after tomorrow", (today + timedelta(days=2)).isoformat())
+    prompt = re.sub(r"\b(tonight)\b", "today night", prompt)
+    edit = SCHEDULE_EDIT.search(prompt)
+    left, right = prompt, ""
+    for cue in MOVE_DESTINATION.finditer(prompt, edit.end() if edit else 0):
+        tail = prompt[cue.end():].strip()
+        destination_text = re.sub(r"^(?:(?:the|this|on|at|around|about|exactly|in)\s+)+", "", tail)
+        if (MOVE_DATE.match(destination_text) or OTHER_DAY.match(destination_text)
+                or re.match(r"\d|next\b|morning\b|afternoon\b|evening\b|night\b", destination_text)):
+            left, right = prompt[:cue.start()], tail
+            break
+
+    if re.search(r"\b(?:or|except|instead of|not|never|don't)\b", prompt):
+        return ask("Which single session and destination should I use? Your plan is unchanged.")
+    if re.search(rf"\b(?:at|to|for)\s+\d{{1,2}}\b(?!:|\s*(?:[ap]\.?m|{MONTH_PATTERN}))", prompt):
+        return ask("What time did you mean? Please include AM or PM.")
+    sources, targets = CLOCK_TIME.findall(left), CLOCK_TIME.findall(right)
+    if len(sources) > 1 or len(targets) > 1 or re.search(r"\b(?:every|each|weekly|all|both|sessions|topics)\b", prompt):
+        return ask("Which single session should I move? Give me its date and start time.")
+    if any(clock_minutes(t) is None for t in sources + targets):
+        return ask("What times should I use? Please include AM or PM or use a 24-hour clock.")
+    source = clock_minutes(sources[0]) if sources else None
+    destination = clock_minutes(targets[0]) if targets else None
+    period = next((word for word in PERIOD if re.search(rf"\b{word}\b", right)), None)
+    original_period = next((word for word in PERIOD if re.search(rf"\b{word}\b", left)), None)
+    if period and destination is None:
+        destination = PERIOD[period][0]
+    day = single_move_date(left, today)
+    target_day = single_move_date(right, today)
+    other_day = bool(OTHER_DAY.search(right))
+    if (MOVE_DATE.search(left) and not day) or (MOVE_DATE.search(right) and not target_day):
+        return ask("Which single date is that session on? Please check the date and weekday.")
+    # "to 7pm on Thursday" scopes the move, "to Thursday at 7pm" changes days.
+    if not day and target_day and sources and targets and CLOCK_TIME.search(right).start() < MOVE_DATE.search(right).start():
+        day, target_day = target_day, None
+    # Never silently ignore a second topic, date or unsupported destination.
+    remainder = OTHER_DAY.sub(" ", right)
+    remainder = re.sub(r"\b(?:around|about|exactly|same|instead|day|later|now)\b", " ", remainder)
+    if move_topic(remainder, subjects) or (other_day and target_day):
+        return ask("Which day and time should I use for the new slot?")
+    topic = move_topic(left, subjects)
+    if destination is None and not target_day and not other_day:
+        return ask("What time should I move it to? Include AM or PM.")
+    if not day and not topic and not subject_id and source is None and not original_period:
+        return ask("Which single date is that session on?")
+    kind = next((k for k in ("Revision", "Practice", "Study") if re.search(rf"\b{k.lower()}\b", left)), None)
+    return {"action": "move_session", "date": day, "target_date": target_day, "other_day": other_day,
+            "next_day": bool(re.search(r"\bnext day\b", right)),
+            "subject_id": subject_id, "source_start": source, "start": destination, "topic": topic,
+            "kind": kind, "period": original_period, "target_period": period}
+
+
+def resume_session_move(prompt, plan, today, history):
+    if not history or history[-1]["role"] != "assistant":
+        return None
+    previous_reply = history[-1]["content"].lower()
+    if MOVE_FOLLOW_UP.fullmatch(prompt) and previous_reply.startswith("i can move "):
+        return {"action": "answer", "answer": "The move is ready to review. Select Apply changes to save it."}
+    choosing_source = previous_reply.startswith("which single date")
+    choosing_target = previous_reply.startswith("what time should")
+    if not (choosing_source or choosing_target or previous_reply.startswith(
+            ("i can move ", "what time does", "when does the session", "ask me about your study plan"))):
+        return None
+    if SCHEDULE_EDIT.search(prompt) and not MOVE_FOLLOW_UP.fullmatch(prompt):
+        return None
+    if not (CLOCK_TIME.fullmatch(prompt) or MOVE_FOLLOW_UP.fullmatch(prompt) or
+            (choosing_source and (single_move_date(prompt, today) or
+                                  re.fullmatch(r"(?:the )?(?:study|revision|practice)(?: one| session)?", prompt))) or
+            (choosing_target and (single_move_date(prompt, today) or OTHER_DAY.fullmatch(prompt)))):
+        return None
+    reply = prompt
+    for turn in reversed(history[:-1]):
+        if turn["role"] != "user":
+            continue
+        prior = turn["content"].lower().strip()
+        if CLOCK_TIME.fullmatch(prior) or MOVE_FOLLOW_UP.fullmatch(prior):
+            if MOVE_FOLLOW_UP.fullmatch(reply):
+                reply = prior
+            continue
+        if not SCHEDULE_EDIT.search(prior):
+            return None
+        if choosing_source:
+            # Resolve an unqualified hour only against the choices just shown.
+            if bare := re.search(r"\bat (\d{1,2})\b(?!:|\s*[ap]\.?m)", reply):
+                options = {time for time in CLOCK_TIME.findall(previous_reply)
+                           if int(time.split(":")[0]) % 12 == int(bare[1]) % 12 and time.endswith(":00")}
+                if len(options) != 1:
+                    return {"action": "clarify", "question": "Which single date and time? Include AM or PM."}
+                reply = reply[:bare.start()] + "at " + options.pop() + reply[bare.end():]
+            prior = reply + " " + prior
+        elif choosing_target:
+            prior += " to " + reply
+        matches = named_subjects(plan, prior)
+        if len(matches) > 1:
+            return {"action": "clarify", "question": "Which subject's session should I move?"}
+        intent = session_move_intent(prior, today, matches[0]["id"] if matches else None, matches)
+        if not choosing_source and not choosing_target and CLOCK_TIME.fullmatch(reply) and intent["action"] == "move_session":
+            intent["start"] = clock_minutes(reply)
+        return intent
+    return None
 
 
 def interpret_locally(message, plan, today, history=()):
-    prompt = message.lower().replace("’", "'")
+    prompt = message.lower().replace("’", "'").strip()
     matches = named_subjects(plan, prompt)
     subject_id = matches[0]["id"] if len(matches) == 1 else None
-    if SCHEDULE_EDIT.search(prompt) and (TIME_MOVE.search(prompt) or
-            re.search(r"\b(?:move|shift|reschedule)\b.{0,70}\b(?:sessions?|topics?|the\s*one)\b.{0,70}\b\d{1,2}(?::\d{2}|\s*[ap]\.?m\.?\b)", prompt)):
+    if resumed := resume_session_move(prompt, plan, today, history):
+        return resumed
+    singular = re.search(r"\b(?:session|topic|revision|practice|block|single|one)\b", prompt)
+    if MORNING_TO_EVENING.match(prompt) and not singular and not CLOCK_TIME.search(prompt):
+        # Only explicit group requests can reach the bulk morning action.
+        description = re.sub(r"\b(?:mornings?|evenings?|sessions?|all|every|to|into)\b", " ", prompt)
+        if move_topic(description, matches) and not re.search(r"\bsessions\b", prompt):
+            singular = True
+    if SCHEDULE_EDIT.search(prompt) and (
+        CLOCK_TIME.search(prompt) or singular
+        or (not MORNING_TO_EVENING.match(prompt) and not UNAVAILABLE.search(prompt) and re.search(r"\b(?:move|shift|reschedule)\b", prompt)
+            and MOVE_DESTINATION.search(prompt) and not re.search(r"\b(?:exams?|sessions|missed|plans)\b", prompt))
+    ):
         if re.search(r"\b(?:don't|do not|never)\s+(?:move|shift|reschedule)\b", prompt):
             return {"action": "clarify", "question": "Okay, I'll leave the session where it is."}
         if len(matches) > 1:
             return {"action": "clarify", "question": "Which subject's session should I move?"}
-        return session_move_intent(prompt, today, subject_id)
+        return session_move_intent(prompt, today, subject_id, subjects=matches)
     if (re.search(r"\b(?:delete|remove|cancel|clear|drop)\b"
                   r"(?:(?!\b(?:sessions?|blocks?|before|after|for)\b).){0,80}\bexams?\b", prompt)
             and not re.search(r"\b(?:don't|do not|never|without|instead of)\b", prompt)
@@ -482,7 +609,7 @@ Use a subject ID from the exams tool for revision or prioritization.""",
                           config={"recursion_limit": 12})
     intent = result["structured_response"].model_dump()
     if intent["action"] == "move_session":
-        return session_move_intent(message.lower(), today, intent["subject_id"])
+        return session_move_intent(message.lower(), today, intent["subject_id"], subjects=named_subjects(plan, message.lower()))
     if intent["action"] == "preferred_start" and local_intent["action"] != "preferred_start":
         return {"action": "clarify", "question": "Is this a one-time move or your usual study start time?"}
     if intent["action"] == "move_evening":
@@ -522,19 +649,26 @@ def _move_sessions(tasks, moving, settings, constraints, today, minute):
 
 def session_move_slot(task, tasks, settings, constraints, day, today, minute, after):
     subject = next((item for item in settings["subjects"] if item["id"] == task["subject_id"]), None)
-    if (not subject or task["minutes"] > STUDY_MINUTES
-            or (subject["exam_date"] and task["date"] >= subject["exam_date"])):
+    target = day.isoformat()
+    if (day < today or not subject or task["minutes"] > STUDY_MINUTES
+            or (subject["exam_date"] and target >= subject["exam_date"])):
         return None
     others = [other for other in tasks if other["id"] != task["id"]]
     before = 24 * 60
     for other in others:
-        if (other["date"] != task["date"] or other["subject_id"] != task["subject_id"]
+        if (other["subject_id"] != task["subject_id"]
                 or other["topic"].casefold() != task["topic"].casefold()):
             continue
         if task["kind"] == "Revision" and other["kind"] == "Study":
-            after = max(after, other["start"] + other["minutes"])
-        if task["kind"] == "Study" and other["kind"] == "Revision" and other["start"] > task["start"]:
-            before = min(before, other["start"])
+            if other["date"] > target:
+                return None
+            if other["date"] == target:
+                after = max(after, other["start"] + other["minutes"])
+        if task["kind"] == "Study" and other["kind"] == "Revision":
+            if other["date"] < target:
+                return None
+            if other["date"] == target:
+                before = min(before, other["start"])
     slot = available_study_slot(settings, constraints, others, day, today, minute, task["minutes"], after)
     if slot and slot[1] == task["minutes"] and slot[0] + slot[1] <= before:
         return slot[0]
@@ -550,35 +684,101 @@ def session_move_proposal(plan, tasks, day, message):
 
 
 def move_one_session(plan, intent, today, minute):
-    day = date.fromisoformat(intent["date"])
-    source, destination = intent["source_start"], intent["start"]
-    label = day.strftime("%a, %b %d").replace(" 0", " ")
-    source_label = f"{source // 60:02d}:{source % 60:02d}"
-    destination_label = f"{destination // 60:02d}:{destination % 60:02d}"
+    def clock(value):
+        return f"{value // 60:02d}:{value % 60:02d}"
+
+    def label(day):
+        return day.strftime("%a, %b %d").replace(" 0", " ")
+
+    def matches(task):
+        if task["completed"] or task["kind"] == "Unavailable":
+            return False
+        if (task["date"], task["start"]) < (today.isoformat(), minute):
+            return False
+        for field in ("date", "subject_id", "kind"):
+            if intent.get(field) and task[field] != intent[field]:
+                return False
+        if source is not None and task["start"] != source:
+            return False
+        if period := intent.get("period"):
+            low, high = PERIOD[period]
+            if not low <= task["start"] < high:
+                return False
+        return True
+
+    source = intent["source_start"]
     tasks = timed_tasks(plan["tasks"])
-    candidates = [task for task in tasks if task["date"] == day.isoformat() and task["start"] == source
-                  and not task["completed"] and task["kind"] != "Unavailable"
-                  and (not intent.get("subject_id") or task["subject_id"] == intent["subject_id"])]
-    if day < today or not candidates or (day == today and source < minute):
-        return None, f"I couldn't find an upcoming study session at {source_label} on {label}."
+    candidates = [task for task in tasks if matches(task)]
+    if not candidates:
+        when = f" at {clock(source)}" if source is not None else ""
+        if intent["date"]:
+            when += f" on {label(date.fromisoformat(intent['date']))}"
+        return None, f"I couldn't find an upcoming study session{when}. Which date and time should I check?"
+    if intent["topic"]:
+        filtered = [t for t in candidates if intent["topic"] <= {
+            word.removesuffix("s") for word in re.findall(r"\w+", t["topic"].casefold())}]
+        if not filtered:
+            return None, f"I couldn't match that topic. I found {candidates[0]['topic']}. Which session did you want to move?"
+        candidates = filtered
     if len(candidates) != 1:
-        return None, f"I found more than one session at {source_label} on {label}. Which subject should I move?"
-    if source == destination:
-        return None, f"That session is already at {destination_label} on {label}."
+        options = ", ".join(f"{label(date.fromisoformat(t['date']))} at {clock(t['start'])} ({t['kind']})"
+                            for t in candidates[:4])
+        return None, f"Which single date and time did you mean? I found {options}."
+
     task = candidates[0]
-    start = session_move_slot(task, tasks, {**plan["settings"], "preferred_start": None},
-                              plan.get("constraints", {}), day, today, minute, destination)
-    if start is None or start == source:
-        return None, f"I couldn't find room for the full session at or after {destination_label} on {label}. It's still at {source_label}."
-    task["start"] = start
-    start_label = f"{start // 60:02d}:{start % 60:02d}"
-    message = f"I can move {task['topic']} from {source_label} to {start_label} on {label}."
-    if start != destination:
+    origin = date.fromisoformat(task["date"])
+    source = task["start"]
+    day = date.fromisoformat(intent["target_date"]) if intent["target_date"] else origin
+    destination = intent["start"]
+    if day == origin and source == destination and not intent["other_day"]:
+        return None, f"That session is already at {clock(source)} on {label(day)}."
+    settings = {**plan["settings"], "preferred_start": None}
+    constraints = plan.get("constraints", {})
+    exam = next(item["exam_date"] for item in settings["subjects"] if item["id"] == task["subject_id"])
+    if intent["other_day"]:
+        horizon = 1 if intent["next_day"] else 14
+        days = [origin + timedelta(days=n) for n in range(1, horizon + 1)]
+    else:
+        days = [day]
+    unchanged = f"It's still at {clock(source)} on {label(origin)}."
+    if len(days) == 1:
+        day = days[0]
+        if day < today:
+            return None, f"{label(day)} has already passed. {unchanged}"
+        if exam and day.isoformat() >= exam:
+            return None, f"Choose a day before the exam on {label(date.fromisoformat(exam))}. {unchanged}"
+        used = sum(t["minutes"] for t in tasks if t["date"] == day.isoformat()
+                   and t["kind"] != "Unavailable" and t["id"] != task["id"])
+        remaining = max(0, capacity(settings, constraints, day) - used)
+        if remaining < task["minutes"]:
+            return None, (f"You have {remaining} study minutes left on {label(day)}. "
+                          f"This session needs {task['minutes']}. {unchanged}")
+    for day in days:
+        start = session_move_slot(task, tasks, settings, constraints, day, today, minute,
+                                  source if destination is None else destination)
+        if start is None and destination is None:
+            start = session_move_slot(task, tasks, settings, constraints, day, today, minute, 0)
+        if start is not None and (not intent["target_period"] or start < PERIOD[intent["target_period"]][1]):
+            break
+    else:
+        where = "in the next 14 days" if len(days) > 1 else f"on {label(day)}"
+        if exam:
+            where += f" before the exam on {label(date.fromisoformat(exam))}"
+        return None, f"I couldn't fit the full {task['minutes']}-minute session {where}. {unchanged}"
+    if day == origin and start == source:
+        return None, f"That move would leave the session at {clock(source)} on {label(day)}. Want to try another time?"
+    task.update(date=day.isoformat(), start=start)
+    message = (f"I can move {task['topic']} from {label(origin)} at {clock(source)} "
+               f"to {label(day)} at {clock(start)}.")
+    if destination is not None and start != destination:
         if STUDY_WINDOWS[1][1] <= destination < STUDY_WINDOWS[2][0]:
-            message += f" {destination_label} falls in your protected dinner break, so {start_label} is the next slot that fits."
+            message += f" {clock(destination)} falls in your protected dinner break, so {clock(start)} is the next slot that fits."
         else:
-            message += f" The full session didn't fit at {destination_label}, so I found the next available slot."
-    return session_move_proposal(plan, tasks, day, message)
+            message += f" The full session didn't fit at {clock(destination)}, so I found the next available slot."
+    proposal, reply = session_move_proposal(plan, tasks, day, message)
+    if day != origin:
+        proposal["scope"] = f"{label(origin)} to {label(day)}"
+    return proposal, reply
 
 
 def move_morning_to_evening(plan, day, today, minute, subject_id):
