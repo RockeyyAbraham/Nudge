@@ -1,10 +1,13 @@
 import json
 import sqlite3
+
 from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import psycopg
+from db import PlannerConnection
 from flask import Blueprint, current_app, jsonify, request
 
 from .agent import READ_ONLY_ACTIONS, interpret, propose_adjustment
@@ -28,7 +31,16 @@ class PlanConflict(Exception):
     pass
 
 
+def _lock(connection, user_id):
+    if isinstance(connection, PlannerConnection):
+        connection.lock(user_id)
+    else:
+        connection.execute("BEGIN IMMEDIATE")
+
+
 def _connect():
+    if current_app.config["PLANNER_DATABASE"] == "postgres":
+        return PlannerConnection()
     database = Path(current_app.config["PLANNER_DATABASE"])
     database.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(database)
@@ -76,7 +88,7 @@ def _snapshot(plan):
 
 def _mutate(user_id, version, update, undo=False):
     with closing(_connect()) as connection, connection:
-        connection.execute("BEGIN IMMEDIATE")
+        _lock(connection, user_id)
         plan = _read(connection, user_id)
         if type(version) is not int or version != plan["version"]:
             raise PlanConflict
@@ -222,7 +234,7 @@ def study_plan(task_id=None, semester=None, course_code=None, subject_id=None):
             intent = interpret(message, history, plan, today, minute)
             proposal, reply = propose_adjustment(plan, intent, today, minute)
             with closing(_connect()) as connection, connection:
-                connection.execute("BEGIN IMMEDIATE")
+                _lock(connection, user_id)
                 if _read(connection, user_id)["version"] != data["version"]:
                     raise PlanConflict
                 if intent["action"] in READ_ONLY_ACTIONS or (intent["action"] == "delete_exam" and not proposal):
@@ -314,6 +326,6 @@ def study_plan(task_id=None, semester=None, course_code=None, subject_id=None):
         return _error(message, 404)
     except ValueError as exc:
         return _error(str(exc), 400)
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, psycopg.Error):
         current_app.logger.exception("Planner storage unavailable")
         return _error("Your study plan is temporarily unavailable.", 503)
