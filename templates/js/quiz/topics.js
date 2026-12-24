@@ -28,7 +28,7 @@ export async function curriculum() {
     return subjects;
 }
 
-export function topicPicker(update) {
+export function topicPicker(update,available=()=>null) {
     let modules=[], selected=new Map(), collapsed=new Set(), pending;
     const list=$("modules"), search=$("search");
     function refresh() {
@@ -51,14 +51,15 @@ export function topicPicker(update) {
         const query=search.value.trim().toLowerCase();
         list.innerHTML=modules.map(m=>{
             const name="Module "+m.number;
+            const disabled=m.unavailable?" disabled":"";
             const shown=m.topics.filter(t=>name.toLowerCase().includes(query) ||
                 ("m"+m.number).includes(query) || t.name.toLowerCase().includes(query));
             if (!shown.length) return "";
             const open=!collapsed.has(m.number);
             return '<div class="group"><div class="module"><input type="checkbox" data-module="'+m.number+
-                '" aria-label="Select all topics in '+name+'"><button aria-expanded="'+open+'" data-toggle="'+m.number+
-                '">'+name+'<small></small><span aria-hidden="true">'+(open?"⌃":"⌄")+'</span></button></div>'+
-                '<div '+(open?"":"hidden")+'>'+shown.map(t=>'<label><input type="checkbox" data-topic="'+t.id+'">'+esc(t.name)+'</label>').join("")+'</div></div>';
+                '" '+disabled+' aria-label="Select all topics in '+name+'"><button aria-expanded="'+open+'" data-toggle="'+m.number+
+                '">'+name+(disabled?' (notes unavailable)':'')+'<small></small><span aria-hidden="true">'+(open?"⌃":"⌄")+'</span></button></div>'+
+                '<div '+(open?"":"hidden")+'>'+shown.map(t=>'<label><input type="checkbox" data-topic="'+t.id+'"'+disabled+'>'+esc(t.name)+'</label>').join("")+'</div></div>';
         }).join("") || '<p class="empty">No matching topics. Try a different keyword.</p>';
         refresh();
     }
@@ -95,7 +96,8 @@ export function topicPicker(update) {
             if (signal.aborted) return;
             requireData(Array.isArray(data.modules) && data.modules.every(m=>Number.isInteger(m.number) &&
                 Array.isArray(m.topics) && m.topics.every(t=>id(t.id) && text(t.name))));
-            modules=data.modules.filter(m=>m.topics.length);
+            const enabled=available(code);
+            modules=data.modules.filter(m=>m.topics.length).map(m=>({...m,unavailable:Array.isArray(enabled)&&!enabled.includes(m.number)}));
             if (!modules.length) {
                 list.innerHTML='<p class="empty">No numbered syllabus topics are available for this subject. Choose another course.</p>';
                 return;

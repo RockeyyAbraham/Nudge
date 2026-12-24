@@ -9,7 +9,7 @@ Open `/quiz.html`. The client uses `NudgeSession.fetch` for same-origin requests
 - `GET /api/planner/syllabus/{code}?include=topics` returns a title and modules containing number, pages and topics. Each topic has an opaque UUID and its original name. Calling without the parameter preserves the original response. Unsupported courses return an empty module list.
 - Use `planner.syllabus.syllabus_summary(code, include_topics=True)` in Python to resolve IDs. IDs are stable for the same curriculum, course, module and exact name. Renaming or moving a topic needs an explicit mapping for historical results. Store the original labels with each attempt.
 
-## Proposed Quiz API v1 — pending backend implementation
+## Quiz API v1
 
 All remaining paths are relative to `/api/quiz`. A missing capabilities route leaves syllabus browsing available and disables generation. The sole browser adapter is `templates/js/quiz/api.js`. Never put provider credentials in the browser.
 
@@ -26,9 +26,9 @@ All remaining paths are relative to `/api/quiz`. A missing capabilities route le
 | POST /attempts/{id}/submit | version | Submitted attempt with complete review and results |
 | GET /saved | None | `{questions:[...]}` with subject_id, subject and can_practise added to each question |
 | PUT or DELETE /saved/{question_id} | Empty object | `{saved:boolean}` |
-| GET /media/{media_id} | None | Owned question diagram as PNG, JPEG or WebP |
 
-Advertise individual supported combinations only. Subject IDs are course codes. Modes are practice and mock, counts are 5, 10, 20 and 30, and difficulties are mixed, easy, medium and hard. Optional features are history, resume (requires history), hints, retry, bank and saved_practice (requires bank). Saved practice takes up to 30 eligible question IDs in bank order and reuses those IDs. Retry uses the original mode, count, difficulty and subject within the attempted topics.
+
+The capabilities response also includes modules keyed by subject code. Generation currently supports text MCQs. Diagram media is reserved for future use. See [database setup](database.md). Subject IDs are course codes. Modes are practice and mock, counts are 5, 10, 20 and 30, and difficulties are mixed, easy, medium and hard. Optional features are history, resume (requires history), hints, retry, bank and saved_practice (requires bank). Saved practice takes up to 30 eligible question IDs in bank order and reuses those IDs. Practice retries reuse questions. Mock retries generate fresh questions within the attempted topics.
 
 ## Representations
 

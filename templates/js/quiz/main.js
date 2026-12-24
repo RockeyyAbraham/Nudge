@@ -14,7 +14,7 @@ let caps={features:new Set(),configurations:[]}, subjects, topicIds=[], mode, co
 let retryKey, lastPayload;
 const feature=name=>caps.features.has(name);
 const subject=$("subject");
-const loadTopics=topicPicker(ids=>{topicIds=ids;summary();});
+const loadTopics=topicPicker(ids=>{topicIds=ids;summary();},code=>caps.modules?.[code]);
 const config=()=>caps.configurations.filter(c=>c.subject_id===subject.value);
 const payload=()=>({subject_id:subject.value,topic_ids:topicIds,count,mode,difficulty:$("difficulty").value});
 function summary() {
@@ -124,7 +124,7 @@ run("Loading your subjects…",async()=>{
     }
     subject.replaceChildren(...Array.from(subjects,([code,name])=>new Option(name,code)));
     subject.disabled=false;
-    const options=read("/capabilities").then(data=>{caps={...capabilities(data),version:1};})
+    const options=read("/capabilities").then(data=>{caps={...capabilities(data),modules:data.modules,version:1};})
         .catch(error=>{
             if (error.status===401) throw error;
             if (error.status!==404) {
@@ -132,8 +132,9 @@ run("Loading your subjects…",async()=>{
                 $("notice").hidden=false;
             }
         });
-    await Promise.all([options,loadTopics(subject.value)]);
+    await options;
     const supported=Array.from(subjects.keys()).find(code=>caps.configurations.some(c=>c.subject_id===code));
-    if (supported && supported!==subject.value) {subject.value=supported;await loadTopics(supported);}
+    if (supported) subject.value=supported;
+    await loadTopics(subject.value);
     configure();
 });
