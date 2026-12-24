@@ -1,5 +1,5 @@
 import {$,modes,levels,capabilities,attempt,read,send} from "./api.js";
-import {curriculum,topicPicker} from "./topics.js";
+import {curriculum,topicPicker,distributionFor} from "./topics.js";
 import {workspace,library} from "./workspace.js";
 
 const theme=matchMedia("(prefers-color-scheme: light)");
@@ -10,26 +10,28 @@ syncTheme();
 theme.addEventListener("change",syncTheme);
 new MutationObserver(syncTheme).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
 
-let caps={features:new Set(),configurations:[]}, subjects, topicIds=[], mode, count, busy=false;
+let caps={features:new Set(),configurations:[]}, subjects, topics=[], mode, count, busy=false;
 let retryKey, lastPayload;
 const feature=name=>caps.features.has(name);
 const subject=$("subject");
-const loadTopics=topicPicker(ids=>{topicIds=ids;summary();},code=>caps.modules?.[code]);
+const loadTopics=topicPicker(items=>{topics=items;summary();},code=>caps.modules?.[code]);
 const config=()=>caps.configurations.filter(c=>c.subject_id===subject.value);
-const payload=()=>({subject_id:subject.value,topic_ids:topicIds,count,mode,difficulty:$("difficulty").value});
+const payload=()=>({subject_id:subject.value,topic_ids:topics.map(t=>t.id),count,mode,difficulty:$("difficulty").value});
 function summary() {
     const spec=payload();
-    $("summary").innerHTML="<dt>Topics</dt><dd>"+topicIds.length+"</dd>"+(count?
-        "<dt>Questions</dt><dd>"+count+"</dd><dt>Mode</dt><dd>"+modes[mode]+"</dd>":"");
-    $("coverage").textContent=count && topicIds.length>count ?
-        "More topics than questions. Some topics may be left out.":"";
-    $("generate").disabled=busy || !topicIds.length || !config().some(c=>
+    const distribution=distributionFor(topics,count);
+    $("chosen").textContent=subject.selectedOptions[0]?.text+" · "+topics.length+" selected";
+    $("summary").innerHTML=Array.from(distribution,([m,n])=>"<dt>Module "+m+"</dt><dd>"+n+" question"+(n===1?"":"s")+"</dd>").join("");
+    $("coverage").textContent=count && topics.length>count ?
+        "Only the first "+count+" selected topics will be covered.":"";
+    $("configure").disabled=busy||!topics.length||!config().length;
+    $("generate").disabled=busy || !topics.length || !config().some(c=>
         c.mode===mode && c.count===count && c.difficulty===spec.difficulty);
 }
 function configure() {
     const options=config();
     $("options").hidden=!options.length;
-    $("offline").hidden=!!options.length;
+
     const available=Object.keys(modes).filter(m=>options.some(c=>c.mode===m));
     if (!available.includes(mode)) mode=available[0];
     $("modes").innerHTML=available.map(m=>'<button class="mode" data-mode="'+m+'" aria-pressed="'+(mode===m)+'"><strong>'+
@@ -51,21 +53,38 @@ async function run(label,fn) {
     if (busy) return;
     busy=true;
     $("notice").hidden=true;
-    $("busy").textContent=label;$("busy").hidden=false;
+    const generating=$("config").open;
+    $("issue").hidden=true;
+    const generate=$("generate");
+    if(generating){
+        generate.textContent=label;
+        generate.disabled=true;
+        $("options").inert=true;
+    } else $("busy").textContent=label;
+    const delay=setTimeout(()=>{$("busy").hidden=generating;},350);
     const focus=document.activeElement;
+    const previousAction=focus?.dataset?.do;
     for (const el of document.querySelectorAll("#quiz > section,#views")) el.inert=true;
     try { await fn(); }
     catch(error) {
-        $("notice").hidden=false;
-        $("notice").textContent=error.status===409?"Your attempt has changed. Reopen it from Previous attempts.":error.message;
-        if (error.status===401) $("notice").insertAdjacentHTML("beforeend",' <a href="/login.html">Sign in</a>');
+        const alert=generating?$("issue"):$("notice");
+        alert.hidden=false;
+        alert.textContent=error.status===409?"Your attempt has changed. Reopen it from Past attempts.":error.message;
+        if (error.status===401) alert.insertAdjacentHTML("beforeend",' <a href="/login.html">Sign in</a>');
         else if (!subjects) $("notice").insertAdjacentHTML("beforeend",' <a href="/quiz.html">Try again</a> · <a href="/profile.html">Profile</a>');
-        $("notice").scrollIntoView({block:"nearest"});
+        alert.scrollIntoView({block:"nearest"});
     } finally {
+        clearTimeout(delay);
         busy=false;
+        $("options").inert=false;
+        generate.textContent=$("issue").hidden?"Generate quiz":"Retry generation";
         $("busy").hidden=true;
         for (const el of document.querySelectorAll("#quiz > section,#views")) el.inert=false;
-        if (focus?.isConnected) focus.focus({preventScroll:true});
+        if (focus?.isConnected && !focus.closest("[hidden],dialog:not([open])")) focus.focus({preventScroll:true});
+        else if (!$("workspace").hidden) {
+            const target=previousAction && $("workspace").querySelector('[data-do="'+previousAction+'"]');
+            (target||$("workspace").querySelector(".prompt, h1"))?.focus({preventScroll:true});
+        }
         summary();
     }
 }
@@ -81,8 +100,9 @@ function show(view) {
     window.scrollTo(0,0);
 }
 function open(a) {
+    $("config").close();
     show("workspace");
-    workspace(a, {run,feature,home:()=>show("setup"),create});
+    workspace(a, {run,feature,home:()=>{show("setup");refreshResume();},create});
 }
 async function create(spec,source) {
     const body=source||spec;
@@ -103,15 +123,34 @@ $("views").onclick=e=>{
     show(view);$("notice").hidden=true;
     if (view!=="setup") run("Loading…",()=>library(view,{run,feature,open,create}));
 };
-$("modes").onclick=e=>{const b=e.target.closest("[data-mode]");if(b){mode=b.dataset.mode;configure();}};
-$("counts").onclick=e=>{if(e.target.dataset.count){count=Number(e.target.dataset.count);configure();}};
+$("modes").onclick=e=>{const b=e.target.closest("[data-mode]");if(b){mode=b.dataset.mode;configure();$("modes").querySelector("[aria-pressed=true]").focus();}};
+$("counts").onclick=e=>{if(e.target.dataset.count){count=Number(e.target.dataset.count);configure();$("counts").querySelector("[aria-pressed=true]").focus();}};
 $("difficulty").onchange=summary;
 subject.onchange=()=>{loadTopics(subject.value);configure();};
-$("reset").onclick=()=>{
-    if (!subjects) return;
-    mode=count=undefined;subject.selectedIndex=0;$("difficulty").selectedIndex=0;
-    $("notice").hidden=true;subject.onchange();
+for(const dialog of [$("drawer"),$("config")]){
+    dialog.oncancel=e=>{if(busy)e.preventDefault();};
+    dialog.onclick=e=>{
+        if(busy)return;
+        const r=dialog.getBoundingClientRect();
+        if(e.target.closest("[data-close]")||(e.target===dialog && (e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)))dialog.close();
+    };
+}
+$("configure").onclick=()=>{
+    $("issue").hidden=true;$("generate").textContent="Generate quiz";
+    summary();$("config").showModal();
 };
+async function refreshResume(){
+    const button=$("resume");
+    button.hidden=true;
+    if(!feature("resume"))return;
+    try {
+        const latest=(await read("/attempts")).attempts.find(a=>a.status==="active");
+        if(!latest)return;
+        button.title=latest.subject;
+        button.onclick=()=>run("Resuming quiz…",async()=>open(attempt(await read("/attempts/"+encodeURIComponent(latest.id)))));
+        button.hidden=false;
+    } catch { /* Past attempts handles history errors and retries. */ }
+}
 $("generate").onclick=()=>run("Generating your quiz…",()=>create(payload()));
 
 run("Loading your subjects…",async()=>{
@@ -124,6 +163,7 @@ run("Loading your subjects…",async()=>{
     }
     subject.replaceChildren(...Array.from(subjects,([code,name])=>new Option(name,code)));
     subject.disabled=false;
+    $("find").disabled=true;
     const options=read("/capabilities").then(data=>{caps={...capabilities(data),modules:data.modules,version:1};})
         .catch(error=>{
             if (error.status===401) throw error;
@@ -133,6 +173,7 @@ run("Loading your subjects…",async()=>{
             }
         });
     await options;
+    refreshResume();
     const supported=Array.from(subjects.keys()).find(code=>caps.configurations.some(c=>c.subject_id===code));
     if (supported) subject.value=supported;
     await loadTopics(subject.value);

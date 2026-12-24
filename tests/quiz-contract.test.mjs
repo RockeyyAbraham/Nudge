@@ -65,3 +65,20 @@ test("final review requires complete per-question feedback and topic breakdown",
     a.result.topics.pop();
     assert.throws(()=>attempt(a));
 });
+
+import { moduleTitle, distributionFor } from "../templates/js/quiz/topics.js";
+
+test("module labels prefer syllabus headings and preserve complete topic text",()=>{
+    const name="Introduction to ML :- Machine Learning vs; Traditional Programming";
+    const module={topics:[{name}]};
+    assert.equal(moduleTitle(module),"Introduction to ML");
+    assert.equal(moduleTitle({...module,title:"Introduction"}),"Introduction");
+    assert.equal(module.topics[0].name,name);
+});
+
+test("question distribution matches generation order and leaves excess modules at zero",()=>{
+    const selected=[2,1,2,3].map(module=>({module}));
+    assert.deepEqual([...distributionFor(selected,5)],[[2,3],[1,1],[3,1]]);
+    assert.deepEqual([...distributionFor(selected,2)],[[2,1],[1,1],[3,0]]);
+    assert.equal(distributionFor([],10).size,0);
+});

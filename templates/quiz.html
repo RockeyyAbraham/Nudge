@@ -34,44 +34,51 @@
     </header>
     <main id="quiz">
         <nav id="views" aria-label="Quiz workspace">
-            <button data-view="setup" aria-current="page">New quiz</button>
-            <button data-view="history">Previous attempts</button>
+            <button data-view="setup" aria-current="page">Create quiz</button>
+            <button data-view="history">Past attempts</button>
             <button data-view="bank">Revision bank</button>
+            <button id="resume" hidden>Resume attempt ↗</button>
         </nav>
         <div id="notice" role="alert" hidden></div>
         <div id="busy" role="status" hidden></div>
         <section id="setup">
             <div class="row heading">
-                <div><h1>New quiz</h1><p id="context">Loading your curriculum…</p></div>
-                <button id="reset">Reset</button>
+                <div><h1>Quiz studio</h1><p id="context">Loading your curriculum…</p></div>
+                <label class="subject">Subject<select id="subject" disabled><option>Loading subjects…</option></select></label>
             </div>
-            <div class="split">
-                <section>
-                    <label for="subject">Subject</label>
-                    <select id="subject" disabled><option>Loading subjects…</option></select>
-                    <p id="electives"></p>
-                    <div class="row topics-title"><h2>Syllabus topics</h2><span id="count" aria-live="polite"></span></div>
-                    <div class="selector">
-                        <div class="search"><input id="search" type="search" aria-label="Search modules and topics" placeholder="Search modules and topics…" disabled></div>
-                        <div id="modules" aria-label="Syllabus modules"></div>
-                    </div>
-                    <div class="row selected"><span>Selected topics</span><button id="clear" class="link" disabled>Clear selection</button></div>
-                    <div id="chips"></div>
-                </section>
-                <aside id="config">
-                    <div id="options" hidden>
-                        <fieldset><legend>Quiz mode</legend><div id="modes"></div></fieldset>
-                        <fieldset><legend>Number of questions</legend><div id="counts"></div></fieldset>
-                        <label for="difficulty">Difficulty</label>
-                        <select id="difficulty" disabled></select>
-                    </div>
-                    <div id="offline"><h2>Quiz settings</h2><p id="availability" role="status">Checking quiz availability…</p></div>
-                    <dl id="summary"></dl>
-                    <p id="coverage" role="status"></p>
-                    <button class="primary wide" id="generate" disabled>Generate quiz →</button>
-                </aside>
-            </div>
+            <p id="electives"></p>
+            <p id="availability" role="status"></p>
+            <div class="row wall-head"><h2>Choose modules</h2><button id="find">Search topics</button></div>
+            <div id="modules" aria-label="Syllabus modules"></div>
+            <footer id="tray">
+                <div class="selection"><strong id="count" aria-live="polite">0 topics selected</strong>
+                    <button id="clear" class="link" disabled>Clear selection</button>
+                </div>
+                <div id="chips"></div>
+                <button id="configure" class="primary" disabled>Configure quiz →</button>
+            </footer>
         </section>
+        <dialog id="drawer" aria-labelledby="module-name">
+            <div class="row"><span id="module-no"></span><button data-close aria-label="Close topics">×</button></div>
+            <h2 id="module-name">Syllabus topics</h2>
+            <input id="search" type="search" aria-label="Search all syllabus topics" placeholder="Search across modules…">
+            <div class="row tools"><button class="link" id="all">Select all</button><button class="link" id="none">Deselect all</button></div>
+            <div id="topics"></div>
+            <div class="row drawer-end"><span id="selected" aria-live="polite"></span><button data-close class="primary">Done</button></div>
+        </dialog>
+        <dialog id="config" aria-labelledby="config-title">
+            <div class="row"><h2 id="config-title">Configure quiz</h2><button data-close aria-label="Close configuration">×</button></div>
+            <p id="chosen"></p>
+            <div id="options">
+                <fieldset><legend>Quiz mode</legend><div id="modes"></div></fieldset>
+                <fieldset><legend>Number of questions</legend><div id="counts"></div></fieldset>
+                <label for="difficulty">Difficulty</label><select id="difficulty"></select>
+            </div>
+            <dl id="summary"></dl>
+            <p id="coverage" role="status"></p>
+            <p id="issue" role="alert" hidden></p>
+            <button class="primary wide" id="generate" disabled>Generate quiz →</button>
+        </dialog>
         <section id="library" hidden></section>
         <section id="workspace" hidden></section>
         <dialog id="confirm">
