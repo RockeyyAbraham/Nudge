@@ -44,20 +44,39 @@
         <section id="setup">
             <div class="row heading">
                 <div><h1>Quiz studio</h1><p id="context">Loading your curriculum…</p></div>
-                <label class="subject">Subject<select id="subject" disabled><option>Loading subjects…</option></select></label>
             </div>
-            <p id="electives"></p>
-            <p id="availability" role="status"></p>
-            <div class="row wall-head"><h2>Choose modules</h2><button id="find">Search topics</button></div>
-            <div id="modules" aria-label="Syllabus modules"></div>
-            <footer id="tray">
-                <div class="selection"><strong id="count" aria-live="polite">0 topics selected</strong>
-                    <button id="clear" class="link" disabled>Clear selection</button>
+            <section id="gallery" aria-labelledby="gallery-heading">
+                <h2 id="gallery-heading">Choose a subject</h2>
+                <div id="subjects" aria-busy="true"></div>
+                <div id="subject-status" role="status" hidden></div>
+            </section>
+            <section id="wall" hidden>
+                <div class="row subject-heading">
+                    <button id="back">← All subjects</button>
+                    <h2 id="subject" tabindex="-1"></h2>
                 </div>
-                <div id="chips"></div>
-                <button id="configure" class="primary" disabled>Configure quiz →</button>
-            </footer>
+                <p id="availability" role="status"></p>
+                <div class="row wall-head"><h2>Choose modules</h2><button id="find">Search topics</button></div>
+                <div id="modules" aria-label="Syllabus modules"></div>
+                <footer id="tray">
+                    <div class="selection"><strong id="count" aria-live="polite">0 topics selected</strong>
+                        <button id="clear" class="link" disabled>Clear selection</button>
+                    </div>
+                    <div id="chips"></div>
+                    <button id="configure" class="primary" disabled>Configure quiz →</button>
+                </footer>
+            </section>
         </section>
+        <dialog id="discard" aria-labelledby="discard-title">
+            <form method="dialog">
+                <h2 id="discard-title">Discard selected topics?</h2>
+                <p>Returning to all subjects will clear your current selection.</p>
+                <div class="actions">
+                    <button value="cancel" autofocus>Keep selection</button>
+                    <button value="discard" class="primary">Discard and go back</button>
+                </div>
+            </form>
+        </dialog>
         <dialog id="drawer" aria-labelledby="module-name">
             <div class="row"><span id="module-no"></span><button data-close aria-label="Close topics">×</button></div>
             <h2 id="module-name">Syllabus topics</h2>

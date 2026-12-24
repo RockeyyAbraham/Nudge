@@ -1,5 +1,5 @@
-import {$,modes,levels,capabilities,attempt,read,send} from "./api.js";
-import {curriculum,topicPicker,distributionFor} from "./topics.js";
+import {$,esc,modes,levels,capabilities,attempt,read,send,request} from "./api.js";
+import {curriculum,topicPicker,distributionFor,figure,tilt} from "./topics.js";
 import {workspace,library} from "./workspace.js";
 
 const theme=matchMedia("(prefers-color-scheme: light)");
@@ -10,17 +10,17 @@ syncTheme();
 theme.addEventListener("change",syncTheme);
 new MutationObserver(syncTheme).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
 
-let caps={features:new Set(),configurations:[]}, subjects, topics=[], mode, count, busy=false;
+let caps={features:new Set(),configurations:[]}, topics=[], mode, count, busy=false;
 let retryKey, lastPayload;
 const feature=name=>caps.features.has(name);
 const subject=$("subject");
 const loadTopics=topicPicker(items=>{topics=items;summary();},code=>caps.modules?.[code]);
-const config=()=>caps.configurations.filter(c=>c.subject_id===subject.value);
-const payload=()=>({subject_id:subject.value,topic_ids:topics.map(t=>t.id),count,mode,difficulty:$("difficulty").value});
+const config=()=>caps.configurations.filter(c=>c.subject_id===subject.dataset.code);
+const payload=()=>({subject_id:subject.dataset.code,topic_ids:topics.map(t=>t.id),count,mode,difficulty:$("difficulty").value});
 function summary() {
     const spec=payload();
     const distribution=distributionFor(topics,count);
-    $("chosen").textContent=subject.selectedOptions[0]?.text+" · "+topics.length+" selected";
+    $("chosen").textContent=subject.textContent+" · "+topics.length+" selected";
     $("summary").innerHTML=Array.from(distribution,([m,n])=>"<dt>Module "+m+"</dt><dd>"+n+" question"+(n===1?"":"s")+"</dd>").join("");
     $("coverage").textContent=count && topics.length>count ?
         "Only the first "+count+" selected topics will be covered.":"";
@@ -126,7 +126,7 @@ $("views").onclick=e=>{
 $("modes").onclick=e=>{const b=e.target.closest("[data-mode]");if(b){mode=b.dataset.mode;configure();$("modes").querySelector("[aria-pressed=true]").focus();}};
 $("counts").onclick=e=>{if(e.target.dataset.count){count=Number(e.target.dataset.count);configure();$("counts").querySelector("[aria-pressed=true]").focus();}};
 $("difficulty").onchange=summary;
-subject.onchange=()=>{loadTopics(subject.value);configure();};
+
 for(const dialog of [$("drawer"),$("config")]){
     dialog.oncancel=e=>{if(busy)e.preventDefault();};
     dialog.onclick=e=>{
@@ -153,29 +153,125 @@ async function refreshResume(){
 }
 $("generate").onclick=()=>run("Generating your quiz…",()=>create(payload()));
 
-run("Loading your subjects…",async()=>{
-    try {subjects=await curriculum();}
-    catch(error) {
-        $("context").textContent="Choose a subject and syllabus topics to practise.";
-        subject.replaceChildren(new Option("Subjects unavailable",""));
-        $("modules").innerHTML='<p class="empty">Your syllabus needs a signed-in profile.</p>';
-        $("availability").textContent="Sign in to choose quiz settings.";throw error;
+const gallery=$("gallery");
+const wall=$("wall");
+const cards=$("subjects");
+const status=$("subject-status");
+let selectedCard;
+
+function showSubjects(){
+    wall.hidden=true;
+    gallery.hidden=false;
+    subject.textContent="";
+    delete subject.dataset.code;
+    loadTopics(null);
+    selectedCard.focus();
+}
+
+$("back").onclick=()=>{
+    if(!topics.length) return showSubjects();
+    const dialog=$("discard");
+    dialog.returnValue="";
+    dialog.showModal();
+};
+$("discard").onclose=()=>{
+    if($("discard").returnValue==="discard") showSubjects();
+};
+
+function explore(card,code,name){
+    if(document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches){
+        document.startViewTransition(()=>openWall(card,code,name));
+    } else {
+        openWall(card,code,name);
     }
-    subject.replaceChildren(...Array.from(subjects,([code,name])=>new Option(name,code)));
-    subject.disabled=false;
-    $("find").disabled=true;
-    const options=read("/capabilities").then(data=>{caps={...capabilities(data),modules:data.modules,version:1};})
-        .catch(error=>{
-            if (error.status===401) throw error;
-            if (error.status!==404) {
-                $("notice").innerHTML='Quiz options couldn’t load. <a href="/quiz.html">Retry</a>';
-                $("notice").hidden=false;
-            }
-        });
-    await options;
-    refreshResume();
-    const supported=Array.from(subjects.keys()).find(code=>caps.configurations.some(c=>c.subject_id===code));
-    if (supported) subject.value=supported;
-    await loadTopics(subject.value);
+}
+
+function openWall(card,code,name){
+    selectedCard=card;
+    subject.dataset.code=code;
+    subject.textContent=name;
+    gallery.hidden=true;
+    wall.hidden=false;
     configure();
-});
+    loadTopics(code);
+    subject.focus();
+    window.scrollTo(0,0);
+}
+
+function abbreviation(name){
+    const words=name.split(/\s+/).filter(word=>!/^(and|of|for|the|in|to|with)$/i.test(word));
+    if(words.length<2 || words.length>4 || /[()0-9]/.test(name)) return "";
+    return words.map(word=>word[0]).join("").toUpperCase();
+}
+
+async function subjectCard([code,name],index){
+    const data=await request("/api/planner/syllabus/"+encodeURIComponent(code));
+    if(!Array.isArray(data.modules)) throw new Error("Missing syllabus");
+    const count=data.modules.length;
+    const short=data.abbreviation || abbreviation(name);
+    const label=count===0?"No syllabus modules":count+" module"+(count===1?"":"s");
+    const card=document.createElement("button");
+    card.className="subject-card";
+    card.dataset.subject=code;
+    card.style.setProperty("--order",Math.min(index,8));
+    card.innerHTML='<span class="sheet">'+figure(index+1)+
+        '<span class="module-label">'+esc(short)+'</span><strong>'+esc(name)+'</strong>'+
+        '<span class="meter"><span>'+label+
+        '</span><span aria-hidden="true">↗</span></span></span>';
+    card.onclick=()=>explore(card,code,name);
+    tilt(card);
+    return card;
+}
+
+async function loadGallery(){
+    status.hidden=true;
+    $("context").textContent="Loading your curriculum…";
+    cards.setAttribute("aria-busy","true");
+    cards.innerHTML='<div class="skeleton" aria-hidden="true"></div>'.repeat(6);
+    try {
+        const subjects=await curriculum();
+        if(!subjects.size){
+            cards.replaceChildren();
+            $("context").textContent="";
+            status.innerHTML='<p>Choose your semester to see your subjects.</p><a href="/profile.html">Open profile</a>';
+            status.hidden=false;
+            return;
+        }
+        const results=await Promise.allSettled(Array.from(subjects,subjectCard));
+        await capabilitiesReady;
+        cards.replaceChildren(...results.filter(r=>r.status==="fulfilled").map(r=>r.value));
+        const failed=results.find(r=>r.status==="rejected");
+        if(failed) showGalleryError(failed.reason);
+    } catch(error){
+        cards.replaceChildren();
+        $("context").textContent="";
+        showGalleryError(error);
+    } finally {
+        cards.setAttribute("aria-busy","false");
+    }
+}
+
+function showGalleryError(error){
+    if(error.status===401){
+        status.innerHTML='<p>Sign in to view your subjects.</p><a href="/login.html">Sign in</a>';
+    } else {
+        status.innerHTML='<p>Some subjects couldn’t load. Check your connection and try again.</p><button>Retry</button>';
+        status.querySelector("button").onclick=loadGallery;
+    }
+    status.hidden=false;
+}
+
+async function loadCapabilities(){
+    try {
+        const data=await read("/capabilities");
+        caps={...capabilities(data),modules:data.modules,version:1};
+        refreshResume();
+    } catch(error){
+        if(error.status!==404 && error.status!==401){
+            $("notice").innerHTML='Quiz options couldn’t load. <a href="/quiz.html">Retry</a>';
+            $("notice").hidden=false;
+        }
+    }
+}
+const capabilitiesReady=loadCapabilities();
+loadGallery();

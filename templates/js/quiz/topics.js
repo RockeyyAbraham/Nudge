@@ -5,7 +5,7 @@ export async function curriculum() {
     const semester=profile?.semester;
     const courses=profileCurriculum[semester];
     $("avatar").textContent=(profile?.full_name || user?.email || "N").trim()[0].toUpperCase();
-    if (!courses) throw new Error("Choose a semester in Profile to load your subjects.");
+    if (!courses) return new Map();
     if ((profile.branch && !["CSE","Computer Science and Engineering"].includes(profile.branch)) ||
         (profile.scheme && String(profile.scheme)!=="2024")) {
         throw new Error("There’s no syllabus for this branch and scheme yet.");
@@ -13,16 +13,12 @@ export async function curriculum() {
     $("context").textContent="KTU 2024 · Computer Science and Engineering · Semester "+semester;
     const subjects=new Map(courses.required.flatMap(([codes,name,choices])=>
         choices || codes.split(" / ").map(code=>[code,name])));
+    if (profile.university) $("context").textContent=profile.university+" · "+$("context").textContent;
     if (courses.slots?.length) {
-        try {
-            const {electives}=await request("/api/planner/electives/"+semester);
-            for (const slot of courses.slots) {
-                const course=electives[slot];
-                if (course?.code) subjects.set(course.code,course.name);
-            }
-        } catch (error) {
-            if (error.status===401) throw error;
-            $("electives").textContent="Confirmed electives couldn’t load. Refresh to try again.";
+        const {electives}=await request("/api/planner/electives/"+semester);
+        for (const slot of courses.slots) {
+            const course=electives[slot];
+            if (course?.code) subjects.set(course.code,course.name);
         }
     }
     return subjects;
@@ -45,7 +41,7 @@ export function distributionFor(topics,count) {
 }
 
 // Decorative geometric line studies, independent of syllabus content.
-function figure(n) {
+export function figure(n) {
     const curves=Array.from({length:22},(_,i)=>{
         const a=i*4;
         switch((n-1)%4) {
@@ -56,6 +52,20 @@ function figure(n) {
         }
     });
     return '<svg class="study" aria-hidden="true" viewBox="0 0 160 145" fill="none" stroke="currentColor" stroke-width=".85">'+curves.join("")+'</svg>';
+}
+
+export function tilt(card) {
+    const motion=matchMedia("(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)");
+    card.onpointermove=e=>{
+        if(!motion.matches||e.pointerType==="touch")return;
+        const r=card.getBoundingClientRect();
+        card.style.setProperty("--x",(e.clientX-r.left)/r.width-.5);
+        card.style.setProperty("--y",(e.clientY-r.top)/r.height-.5);
+    };
+    card.onpointerleave=card.onpointercancel=()=>{
+        card.style.removeProperty("--x");
+        card.style.removeProperty("--y");
+    };
 }
 
 export function topicPicker(update,available) {
@@ -128,7 +138,6 @@ export function topicPicker(update,available) {
         ($("more")||$("chips").querySelector("button")||$("find")).focus();
     };
     compact.addEventListener("change",refresh);
-    const motion=matchMedia("(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)");
     function wall(){
         list.innerHTML=modules.map(m=>'<button class="module-card" data-module="'+m.number+'" aria-haspopup="dialog">'+
             '<span class="sheet">'+figure(m.number)+'<span class="module-label">Module '+String(m.number).padStart(2,"0")+'</span>'+
@@ -137,18 +146,18 @@ export function topicPicker(update,available) {
             '<span class="segments" aria-hidden="true">'+'<i></i>'.repeat(m.topics.length)+'</span></span></button>').join("");
         [...list.children].forEach((card,i)=>{
             card.onclick=()=>open(modules[i]);
-            card.onpointermove=e=>{
-                if(!motion.matches||e.pointerType==="touch")return;
-                const r=card.getBoundingClientRect();
-                card.style.setProperty("--x",(e.clientX-r.left)/r.width-.5);
-                card.style.setProperty("--y",(e.clientY-r.top)/r.height-.5);
-            };
-            card.onpointerleave=card.onpointercancel=()=>card.removeAttribute("style");
+            tilt(card);
         });
         refresh();
     }
     return async function load(code) {
         pending?.abort();
+        if(!code){
+            modules=[];visible=[];current=null;selected.clear();
+            list.replaceChildren();
+            refresh();
+            return;
+        }
         const {signal}=pending=new AbortController();
         modules=[];visible=[];selected.clear();$("find").disabled=true;
         list.innerHTML='<p class="empty">Loading syllabus…</p>';refresh();
