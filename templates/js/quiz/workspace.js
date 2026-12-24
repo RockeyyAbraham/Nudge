@@ -2,8 +2,9 @@ import {$,esc,id,text,time,modes,read,request,send,attempt,question,requireData}
 
 const number=n=>String(n+1).padStart(2,"0");
 const context=q=>"Module "+q.module+" · "+esc(q.topic);
-const savedButton=q=>'<button class="save" aria-pressed="'+q.saved+'" data-save="'+q.id+'">'+
-    (q.saved?"✓ Saved to revision":"Save to revision")+"</button>";
+const savedButton=q=>'<button class="save" title="'+(q.saved?"Remove from revision":"Save to revision")+'" aria-pressed="'+q.saved+'" data-save="'+q.id+'">'+
+    '<svg viewBox="0 0 20 22" aria-hidden="true"><path d="M4 2h12v17l-6-4-6 4Z"/></svg>'+
+    (q.saved?"Saved to revision":"Save to revision")+"</button>";
 const answer=(q,key)=>esc(q.options.find(o=>o.id===key)?.text || "Unanswered");
 const line=(name,value)=>"<dt>"+name+"</dt><dd>"+value+"</dd>";
 const heading=(question,index)=>'<p class="muted">'+context(question)+'</p><h2 class="prompt">'+
@@ -67,56 +68,96 @@ async function bookmark(q) {
 
 export function workspace(initial,{run,feature,home,create}) {
     const root=$("workspace");
+    root.classList.remove("results");
     let a=initial, i=0, timer, started=Date.now(), expanded=false;
     const hints=new Map();
     const practice=a.mode==="practice", canSave=feature("bank");
     const elapsed=()=>a.elapsed_seconds+Math.floor((Date.now()-started)/1000);
     const spec={mode:a.mode,subject_id:a.subject_id,count:a.questions.length,difficulty:a.difficulty,
         topic_ids:[...new Set(a.questions.map(q=>q.topic_id))]};
+let shown=-1;
     function render() {
-        clearInterval(timer);
-        if (a.status==="submitted") {results();return;}
+        if(a.status==="submitted"){
+            clearInterval(timer);
+            results();return;
+        }
         const q=a.questions[i], total=a.questions.length;
         const answered=a.questions.filter(t=>t.answer_id!==null).length;
         const flags=a.questions.filter(t=>t.flagged).length;
         const f=practice && q.feedback;
-        root.innerHTML='<div class="row heading"><div><h1>'+esc(a.subject)+'</h1><p>'+modes[a.mode]+
-            ' · Question '+(i+1)+' of '+total+'</p></div><div class="actions"><time id="clock"></time>'+
-            (feature("resume")?'<button data-do="home">Exit to quizzes</button>':'')+
-            '<button class="toggle" aria-expanded="'+expanded+'" aria-controls="navigator" data-do="toggle">Questions</button></div></div>'+
-            '<div class="split live"><div class="question"><progress aria-label="Questions answered" value="'+answered+'" max="'+total+'"></progress>'+
-            heading(q)+'<div role="group" aria-label="Answer choices" class="answers">'+q.options.map((o,n)=>{
-                const chosen=o.id===q.answer_id;
-                const state=f?(o.id===f.correct_id?"correct":chosen?"incorrect":""):"";
-                return '<button data-answer="'+o.id+'" aria-pressed="'+chosen+'" class="'+state+'" '+(f?"disabled":"")+'><b>'+
-                    String.fromCharCode(65+n)+'</b><span>'+esc(o.text)+'</span></button>';
-            }).join("")+'</div>'+
-            (f?'<div class="feedback" role="status"><strong class="'+(q.answer_id===f.correct_id?'correct">Correct':'incorrect">Incorrect')+
-                '</strong><p>Correct answer · '+answer(q,f.correct_id)+'</p><p>'+esc(f.explanation)+'</p></div>':
-                hints.has(q.id)?'<div class="feedback" role="status">'+esc(hints.get(q.id))+'</div>':"")+
-            '<div class="actions utility"><button data-do="flag" aria-pressed="'+q.flagged+'">'+(q.flagged?"⚑ Flagged for review":"⚐ Flag for review")+'</button>'+
+        if(shown<0){
+            root.innerHTML='<div class="row heading assessment"><div><h1>'+esc(a.subject)+'</h1><p>'+modes[a.mode]+' · '+total+' questions</p></div>'+
+                '<div class="actions"><time id="clock" aria-label="Elapsed time"></time>'+
+                (feature("resume")?'<button data-do="home">Exit to quizzes</button>':'')+
+                '<button class="toggle" aria-controls="navigator" data-do="toggle">Questions</button>'+
+                '<button class="primary" data-do="finish">Finish quiz</button></div></div>'+
+                '<div class="track" role="progressbar" aria-label="Answered" aria-valuemax="'+total+'"><div></div></div>'+
+                '<div class="split live"><div class="question"><div id="page"></div><div class="actions utility"></div>'+
+                '<div class="row controls"></div></div>'+
+                '<aside id="navigator"><div class="row"><h2>Questions</h2><div class="ring"><svg aria-hidden="true" viewBox="0 0 64 64">'+
+                '<circle cx="32" cy="32" r="28"/><circle id="arc" cx="32" cy="32" r="28" pathLength="100"/></svg><strong></strong></div></div>'+
+                '<div class="grid">'+a.questions.map((_,n)=>'<button data-index="'+n+'">'+number(n)+'</button>').join("")+'</div>'+
+                '<dl></dl><div id="bookmark"></div></aside></div>';
+            const tick=()=>{$("clock").textContent=time(elapsed());};
+            tick();timer=setInterval(tick,1000);
+        }
+        const track=root.querySelector(".track");
+        track.setAttribute("aria-valuenow",answered);
+        track.firstChild.style.width=100*answered/total+"%";
+        $("arc").style.strokeDashoffset=100-100*answered/total;
+        root.querySelector(".ring strong").textContent=answered+"/"+total;
+        $("navigator").classList.toggle("expanded",expanded);
+        root.querySelector(".toggle").setAttribute("aria-expanded",expanded);
+        root.querySelectorAll("[data-index]").forEach((button,n)=>{
+            const t=a.questions[n];
+            button.className=(t.answer_id?"answered ":"")+(t.flagged?"flagged":"");
+            button.setAttribute("aria-current",i===n);
+            button.setAttribute("aria-label","Question "+(n+1)+(t.answer_id?", answered":", unanswered")+(t.flagged?", flagged":""));
+        });
+        root.querySelector("dl").innerHTML=line("Answered",answered)+line("Remaining",total-answered)+line("Marked for review",flags);
+        if(canSave && (shown!==i || $("bookmark").firstChild?.getAttribute("aria-pressed")!==String(q.saved))){
+            $("bookmark").innerHTML=savedButton(q);
+        }
+        if(shown!==i){
+            $("page").innerHTML='<div class="slide '+(i<shown?"back":"")+'"><div class="qnumber">Question '+(i+1)+' of '+total+
+                ' <span>Multiple choice</span></div>'+heading(q)+'<div role="group" aria-label="Answer choices" class="answers">'+
+                q.options.map((o,n)=>'<button data-answer="'+o.id+'" style="--n:'+n+'"><b>'+String.fromCharCode(65+n)+
+                    '</b><span>'+esc(o.text)+'</span><i aria-hidden="true"></i></button>').join("")+
+                '</div><div id="response" role="status"></div></div>';
+            content($("page"),[q]);
+            const prompt=$("page").querySelector(".prompt");
+            prompt.tabIndex=-1;
+            prompt.focus({preventScroll:true});
+            shown=i;
+        }
+        root.querySelectorAll("[data-answer]").forEach(button=>{
+            const chosen=button.dataset.answer===q.answer_id;
+            button.setAttribute("aria-pressed",chosen);
+            button.disabled=!!f;
+            button.className=f?(button.dataset.answer===f.correct_id?"correct":chosen?"incorrect":""):"";
+            button.lastChild.textContent=button.className==="incorrect"?"×":chosen||button.className==="correct"?"✓":"";
+        });
+        const message=f?'<div class="feedback"><strong class="'+(q.answer_id===f.correct_id?'correct">Correct':'incorrect">Incorrect')+
+            '</strong><p>Correct answer · '+answer(q,f.correct_id)+'</p><p>'+esc(f.explanation)+'</p></div>':
+            hints.has(q.id)?'<div class="feedback">'+esc(hints.get(q.id))+'</div>':"";
+        if($("response").innerHTML!==message)$("response").innerHTML=message;
+        root.querySelector(".utility").innerHTML='<button data-do="flag" aria-pressed="'+q.flagged+'">'+(q.flagged?"⚑ Marked for review":"⚐ Mark for review")+'</button>'+
             (practice && !f && feature("hints")?'<button data-do="hint">Hint</button>':"")+
-            (!q.answer_id?'<button class="link" data-do="skip">Skip</button>':"")+'</div>'+
-            '<div class="row controls"><button data-do="prev" '+(!i?"disabled":"")+'>Previous</button><div class="actions">'+
+            (!q.answer_id?'<button class="link" data-do="skip">Skip</button>':"");
+        root.querySelector(".controls").innerHTML='<button data-do="prev" '+(!i?"disabled":"")+'>Previous</button><div class="actions">'+
             (practice&&!f?'<button class="primary" data-do="check" '+(!q.answer_id?"disabled":"")+'>Check answer</button>':"")+
-            (i+1<total?'<button data-do="next">Next →</button>':'<button data-do="finish">Finish quiz</button>')+
-            '</div></div></div><aside id="navigator" class="'+(expanded?"expanded":"")+'"><h2>Questions</h2><div class="grid">'+
-            a.questions.map((t,n)=>'<button data-index="'+n+'" class="'+(t.answer_id?"answered ":"")+(t.flagged?"flagged":"")+
-                '" aria-current="'+(i===n)+'" aria-label="Question '+(n+1)+(t.answer_id?", answered":", unanswered")+(t.flagged?", flagged":"")+'">'+number(n)+'</button>').join("")+
-            '</div><dl>'+line("Answered",answered)+line("Remaining",total-answered)+line("Flagged",flags)+'</dl>'+
-            (canSave?savedButton(q):"")+'<button class="wide" data-do="finish">Finish quiz</button></aside></div>';
-        content(root,[q]);
-        const tick=()=>{$("clock").textContent=time(elapsed());};
-        tick();timer=setInterval(tick,1000);
+            (i+1<total?'<button data-do="next">Next →</button>':'<button data-do="finish">Finish quiz</button>')+'</div>';
     }
     function results() {
         const r=a.result;
+        root.classList.add("results");
         root.innerHTML='<div class="row heading"><div><h1>'+esc(a.subject)+'</h1><p>Quiz results · '+time(a.elapsed_seconds)+'</p></div>'+
             '<div class="actions"><button data-do="home">Back to quizzes</button>'+
             (feature("retry")?'<button data-do="retry" class="primary">Retry quiz</button>':"")+'</div></div>'+
             '<div class="split"><section><h2>Answer review</h2>'+a.questions.map((q,n)=>review(q,n,canSave)).join("")+
             '</section><aside><h2 class="score">'+r.score_percent+'%</h2><dl>'+line("Correct",r.correct)+line("Incorrect",r.incorrect)+
             line("Unanswered",r.unanswered)+'</dl><h2>By topic</h2><dl>'+r.topics.map(t=>line(context(a.questions.find(q=>q.topic_id===t.topic_id)),t.correct+" / "+t.total)).join("")+'</dl></aside></div>';
+        root.querySelector("h1").tabIndex=-1;
         content(root,a.questions);
     }
     async function edit(action,values={}) {
@@ -129,12 +170,25 @@ export function workspace(initial,{run,feature,home,create}) {
         a=next;started=Date.now();render();
         if (action==="submit") window.scrollTo(0,0);
     }
-    function go(n) {i=n;expanded=false;render();window.scrollTo(0,0);}
+    function go(n) {if(n<0||n>=a.questions.length)return; i=n;expanded=false;render();window.scrollTo(0,0);}
+    root.onkeydown=e=>{
+        if(a.status!=="active"||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||e.repeat||root.inert||$("confirm").open)return;
+        if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+            e.preventDefault();go(i+(e.key==="ArrowLeft"?-1:1));return;
+        }
+        const n="abcd".indexOf(e.key.toLowerCase());
+        if(n>=0) {e.preventDefault();root.querySelectorAll("[data-answer]")[n]?.click();}
+    };
     root.onclick=e=>{
         const b=e.target.closest("button");if(!b || b.disabled) return;
         const q=a.questions[i], action=b.dataset.do;
         if (b.dataset.save) return run("Updating revision bank…",async()=>{
-            await bookmark(a.questions.find(t=>t.id===b.dataset.save));render();
+            const target=a.questions.find(t=>t.id===b.dataset.save);
+            await bookmark(target);
+            b.outerHTML=savedButton(target);
+            const updated=root.querySelector('[data-save="'+target.id+'"]');
+            updated.classList.add("pulse");
+            updated.setAttribute("aria-label",target.saved?"Remove from revision":"Save to revision");
         });
         if (action==="home") {clearInterval(timer);root.replaceChildren();home();return;}
         if (action==="retry") return run("Preparing your retry…",()=>create(spec,{retry_id:a.id}));
@@ -234,7 +288,7 @@ export async function library(view,{run,feature,open,create}) {
     }
     root.onchange=display;
     root.onclick=e=>{
-        const key=e.target.dataset.save;
+        const key=e.target.closest("[data-save]")?.dataset.save;
         if (key) run("Removing bookmark…",async()=>{
             const index=questions.findIndex(q=>q.id===key);
             await bookmark(questions[index]);questions.splice(index,1);display();
